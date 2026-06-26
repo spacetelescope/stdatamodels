@@ -904,9 +904,8 @@ def from_fits_asdf(
             ignore_unrecognized_tag=ignore_unrecognized_tag,
         )
 
-    with asdf.config_context() as cfg:
+    with asdf.config_context() as cfg, warnings.catch_warnings():
         cfg.validate_on_read = True
-    with warnings.catch_warnings():
         warnings.filterwarnings(
             "ignore", category=DeprecationWarning, message="Setting '.unit' on Column"
         )
