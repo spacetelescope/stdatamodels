@@ -614,8 +614,12 @@ def _create_asdf_hdu(tree):
 
     data = np.array(buffer.getbuffer(), dtype=np.uint8)[None, :]
     fmt = f"{len(data[0])}B"
-    column = fits.Column(array=data, format=fmt, name="ASDF_METADATA")
-    return fits.BinTableHDU.from_columns([column], name=_ASDF_EXTENSION_NAME)
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore", category=DeprecationWarning, message="Setting '.unit' on Column"
+        )
+        column = fits.Column(array=data, format=fmt, name="ASDF_METADATA")
+        return fits.BinTableHDU.from_columns([column], name=_ASDF_EXTENSION_NAME)
 
 
 ##############################################################################
@@ -902,6 +906,10 @@ def from_fits_asdf(
 
     with asdf.config_context() as cfg:
         cfg.validate_on_read = True
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore", category=DeprecationWarning, message="Setting '.unit' on Column"
+        )
         af = asdf.open(
             io.BytesIO(asdf_extension.data),
             mode="rw",
