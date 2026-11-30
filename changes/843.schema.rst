@@ -1,0 +1,1 @@
+Updating IFU cube model to add slit keywords and EXPCOUNT extension
