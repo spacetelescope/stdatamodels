@@ -80,3 +80,7 @@ allOf:
             tag: tag:stsci.edu:gwcs/wcs-*
 - $ref: variance.schema
 - $ref: pathlosscorr.schema
+- type: object
+  properties:
+    tweak_table:
+      $ref: tweaktable.schema
