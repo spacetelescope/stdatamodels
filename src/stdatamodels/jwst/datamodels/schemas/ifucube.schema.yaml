@@ -34,9 +34,6 @@ allOf:
               title: EXTNAME of the extension containing data quality mask
               type: string
               fits_keyword: MASKEXT
-            expcount_extension:
-              title: EXTNAME of the extension containing exposure count
-              type: string
             roi_spatial:
               title: "[arcsec] Size of ROI in spatial dimension"
               type: number
