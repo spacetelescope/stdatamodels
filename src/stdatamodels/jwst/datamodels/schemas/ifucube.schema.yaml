@@ -37,7 +37,6 @@ allOf:
             expcount_extension:
               title: EXTNAME of the extension containing exposure count
               type: string
-              fits_keyword: EXPEXT
             roi_spatial:
               title: "[arcsec] Size of ROI in spatial dimension"
               type: number
@@ -51,7 +50,7 @@ allOf:
               type: number
               fits_keyword: SLITFRAC
             weighting:
-              title: "Weighting type (MSM, MIRIPSF, AREA, READNOISE)"
+              title: "Weighting type"
               type: string
               fits_keyword: WTYPE
             weight_power:
