@@ -8,6 +8,6 @@ towncrier==26.9.0
 asdf==6.0.0
 asdf-transform-schemas==0.6.0
 asdf-astropy==0.11.0
-numpy==2.5.4
-astropy==8.0.2
+numpy==2.5.5
+astropy==8.0.3
 gwcs==1.0.3
