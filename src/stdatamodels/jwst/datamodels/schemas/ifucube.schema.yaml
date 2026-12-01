@@ -46,11 +46,11 @@ allOf:
               type: number
               fits_keyword: ROIW
             slit_frac:
-              title: Slit faction
+              title: Slit fraction
               type: number
               fits_keyword: SLITFRAC
             weighting:
-              title: "Weighting type"
+              title: Weighting type
               type: string
               fits_keyword: WTYPE
             weight_power:
