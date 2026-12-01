@@ -6,6 +6,7 @@
 version: 2
 updates:
   - package-ecosystem: "github-actions" # See documentation for possible values
+    labels: "no-changelog-entry-needed"
     directory: ".github/workflows" # Location of package manifests
     schedule:
       interval: "monthly"
@@ -14,6 +15,7 @@ updates:
         patterns:
           - "*"
   - package-ecosystem: "pip"
+    labels: "no-changelog-entry-needed"
     directories:
       - "docs"
       - "/"
