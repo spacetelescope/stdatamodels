@@ -1,1 +1,0 @@
-Restore missing FITS header comments due to HDU remaking during saving.
