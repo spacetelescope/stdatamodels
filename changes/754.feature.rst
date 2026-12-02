@@ -1,1 +1,0 @@
-Add optional tweak_table attribute to ImageModel, allowing storage of image registration tweak values for imaging mosaic products.

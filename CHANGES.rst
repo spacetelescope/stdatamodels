@@ -1,3 +1,88 @@
+6.1.0 (2026-12-02)
+==================
+
+Schema Changes
+--------------
+
+- Remove ``ifucubepars.schema``, which is unused, in favor of
+  ``nirspec_ifucubepars.schema`` and ``miri_ifucubepars.schema``. (`#773
+  <https://github.com/spacetelescope/stdatamodels/issues/773>`_)
+- Rename "imprint" to "imprint_subtract" in the core ``cal_step`` status
+  attribute. (`#775
+  <https://github.com/spacetelescope/stdatamodels/issues/775>`_)
+- Add coordinate table keywords for axis 1 and 2 to the ``wcsinfo`` schema.
+  (`#780 <https://github.com/spacetelescope/stdatamodels/issues/780>`_)
+- Add a ``cal_step`` status keyword for the ``pfpc`` step and a ``ref_file``
+  name for the PFPC reference file. (`#835
+  <https://github.com/spacetelescope/stdatamodels/issues/835>`_)
+- Add subarray and tsovisit to extract1d IFU reference file schema. (`#853
+  <https://github.com/spacetelescope/stdatamodels/issues/853>`_)
+- Add new NIRCam DHS subarray names to schemas. (`#860
+  <https://github.com/spacetelescope/stdatamodels/issues/860>`_)
+
+
+New Features
+------------
+
+- Add optional tweak_table attribute to ImageModel, allowing storage of image
+  registration tweak values for imaging mosaic products. (`#754
+  <https://github.com/spacetelescope/stdatamodels/issues/754>`_)
+- Add new WFSSCubeModel to support use of multi-wavelength direct image cubes
+  as input to WFSS contamination modeling (`#756
+  <https://github.com/spacetelescope/stdatamodels/issues/756>`_)
+- Update number of sampling points for MIRI WFSS dy to t transform, and update
+  linear interpolation method to cubic spline to ensure smoothness of
+  derivatives. (`#779
+  <https://github.com/spacetelescope/stdatamodels/issues/779>`_)
+- Add optional SIMUL and CONTAM extensions to SlitModel and MultiSlitModel
+  schema (`#785 <https://github.com/spacetelescope/stdatamodels/issues/785>`_)
+- Allow WFSS spectral tables to contain CONTAM_FLUX and CONTAM_SURF_BRIGHT
+  columns. Those columns are now optional in SpecModel and CombinedSpecModel
+  tables, and required in WFSSMultiSpecModel and WFSSCombinedSpecModel tables.
+  (`#818 <https://github.com/spacetelescope/stdatamodels/issues/818>`_)
+- Use Newton's method solver instead of interpolation to find roots for NIRCam
+  grism transforms. This makes WCS round-tripping more accurate for WFSS and
+  TSGRISM observations, and speeds up disperse computation in wfss_contam for
+  roughly a factor of 3 for NIRCam WFSS data. (`#823
+  <https://github.com/spacetelescope/stdatamodels/issues/823>`_)
+- Add new MirMrsPFPCModel datamodel for reference file support for the ``pfpc``
+  step. (`#835 <https://github.com/spacetelescope/stdatamodels/issues/835>`_)
+- Add new CONTAMCORR_SCI extension to 2-d WFSS models, and new CONTAMCORR_FLUX
+  and CONTAMCORR_SURF_BRIGHT table columns to 1-d WFSS models, to support
+  keeping contamination-corrected data separate from contamination-uncorrected
+  data (`#852 <https://github.com/spacetelescope/stdatamodels/issues/852>`_)
+- Update schema to allow WFSS spectra to hold their detector metadata (`#855
+  <https://github.com/spacetelescope/stdatamodels/issues/855>`_)
+- Add monochromatic PSF tilt to PASTASOSS ref file schema (`#857
+  <https://github.com/spacetelescope/stdatamodels/issues/857>`_)
+- Add int_times table to guider raw and cal model schemas (`#858
+  <https://github.com/spacetelescope/stdatamodels/issues/858>`_)
+
+
+Fixes
+-----
+
+- Fix slow indexing into hdulist during fits write. For one MultiSlitModel with
+  250 slits, runtime of save was reduced from 18 seconds to 2 seconds. (`#791
+  <https://github.com/spacetelescope/stdatamodels/issues/791>`_)
+- Restore missing FITS header comments due to HDU remaking during saving.
+  (`#808 <https://github.com/spacetelescope/stdatamodels/issues/808>`_)
+- Make phot_unit, wave_unit, and phot_table required in WFSS photom reference
+  file schemas, fixing a problem where these files were delivered without these
+  metadata and crashed the pipeline (`#833
+  <https://github.com/spacetelescope/stdatamodels/issues/833>`_)
+- Downgrade ValueError to warning in newton solver when quadratic finds both
+  roots inside bounds, and set the offending pixels to NaN in those cases.
+  (`#846 <https://github.com/spacetelescope/stdatamodels/issues/846>`_)
+
+
+Documentation Changes
+---------------------
+
+- Clarify that ``fits_hdu`` in schemas must be a string. (`#806
+  <https://github.com/spacetelescope/stdatamodels/issues/806>`_)
+
+
 6.0.0 (2026-06-23)
 ==================
 
