@@ -16,115 +16,131 @@ properties:
     type: string
     fits_keyword: TUNIT3
     fits_hdu: EXTRACT1D
-  FLUX_ERROR:
+  CONTAM:
     type: string
     fits_keyword: TUNIT4
     fits_hdu: EXTRACT1D
-  FLUX_VAR_POISSON:
+  CONTAMCORR_FLUX:
     type: string
     fits_keyword: TUNIT5
     fits_hdu: EXTRACT1D
-  FLUX_VAR_RNOISE:
+  FLUX_ERROR:
     type: string
     fits_keyword: TUNIT6
     fits_hdu: EXTRACT1D
-  FLUX_VAR_FLAT:
+  FLUX_VAR_POISSON:
     type: string
     fits_keyword: TUNIT7
     fits_hdu: EXTRACT1D
-  SURF_BRIGHT:
+  FLUX_VAR_RNOISE:
     type: string
     fits_keyword: TUNIT8
     fits_hdu: EXTRACT1D
-  SB_ERROR:
+  FLUX_VAR_FLAT:
     type: string
     fits_keyword: TUNIT9
     fits_hdu: EXTRACT1D
-  SB_VAR_POISSON:
+  SURF_BRIGHT:
     type: string
     fits_keyword: TUNIT10
     fits_hdu: EXTRACT1D
-  SB_VAR_RNOISE:
+  CONTAMSB:
     type: string
     fits_keyword: TUNIT11
     fits_hdu: EXTRACT1D
-  SB_VAR_FLAT:
+  CONTAMCORR_SURF_BRIGHT:
     type: string
     fits_keyword: TUNIT12
     fits_hdu: EXTRACT1D
-  DQ:
+  SB_ERROR:
     type: string
     fits_keyword: TUNIT13
     fits_hdu: EXTRACT1D
-  BACKGROUND:
+  SB_VAR_POISSON:
     type: string
     fits_keyword: TUNIT14
     fits_hdu: EXTRACT1D
-  BKGD_ERROR:
+  SB_VAR_RNOISE:
     type: string
     fits_keyword: TUNIT15
     fits_hdu: EXTRACT1D
-  BKGD_VAR_POISSON:
+  SB_VAR_FLAT:
     type: string
     fits_keyword: TUNIT16
     fits_hdu: EXTRACT1D
-  BKGD_VAR_RNOISE:
+  DQ:
     type: string
     fits_keyword: TUNIT17
     fits_hdu: EXTRACT1D
-  BKGD_VAR_FLAT:
+  BACKGROUND:
     type: string
     fits_keyword: TUNIT18
     fits_hdu: EXTRACT1D
-  NPIXELS:
+  BKGD_ERROR:
     type: string
     fits_keyword: TUNIT19
     fits_hdu: EXTRACT1D
-  N_ALONGDISP:
+  BKGD_VAR_POISSON:
     type: string
     fits_keyword: TUNIT20
     fits_hdu: EXTRACT1D
-  SOURCE_TYPE:
+  BKGD_VAR_RNOISE:
     type: string
     fits_keyword: TUNIT21
     fits_hdu: EXTRACT1D
-  SOURCE_XPOS:
+  BKGD_VAR_FLAT:
     type: string
     fits_keyword: TUNIT22
     fits_hdu: EXTRACT1D
-    default: "pix"
-  SOURCE_YPOS:
+  NPIXELS:
     type: string
     fits_keyword: TUNIT23
     fits_hdu: EXTRACT1D
-    default: "pix"
-  SOURCE_RA:
+  N_ALONGDISP:
     type: string
     fits_keyword: TUNIT24
     fits_hdu: EXTRACT1D
-    default: "deg"
-  SOURCE_DEC:
+  SOURCE_TYPE:
     type: string
     fits_keyword: TUNIT25
     fits_hdu: EXTRACT1D
-    default: "deg"
-  EXTRACT2D_XSTART:
+  SOURCE_XPOS:
     type: string
     fits_keyword: TUNIT26
     fits_hdu: EXTRACT1D
     default: "pix"
-  EXTRACT2D_YSTART:
+  SOURCE_YPOS:
     type: string
     fits_keyword: TUNIT27
     fits_hdu: EXTRACT1D
     default: "pix"
-  EXTRACT2D_XSTOP:
+  SOURCE_RA:
     type: string
     fits_keyword: TUNIT28
+    fits_hdu: EXTRACT1D
+    default: "deg"
+  SOURCE_DEC:
+    type: string
+    fits_keyword: TUNIT29
+    fits_hdu: EXTRACT1D
+    default: "deg"
+  EXTRACT2D_XSTART:
+    type: string
+    fits_keyword: TUNIT30
+    fits_hdu: EXTRACT1D
+    default: "pix"
+  EXTRACT2D_YSTART:
+    type: string
+    fits_keyword: TUNIT31
+    fits_hdu: EXTRACT1D
+    default: "pix"
+  EXTRACT2D_XSTOP:
+    type: string
+    fits_keyword: TUNIT32
     fits_hdu: EXTRACT1D
     default: "pix"
   EXTRACT2D_YSTOP:
     type: string
-    fits_keyword: TUNIT29
+    fits_keyword: TUNIT33
     fits_hdu: EXTRACT1D
     default: "pix"

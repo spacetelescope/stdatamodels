@@ -219,6 +219,7 @@ def _get_or_make_hdu(hdulist, hdu_name, index=None, hdu_type=None, value=None, _
                         new_hdu.header[card.keyword] = (card.value, card.comment)
                 hdulist.remove(hdu)
                 hdu = new_hdu
+                _cache[pair] = hdu
             return hdu
         hdu = _make_hdu(hdulist, hdu_name, index=index, hdu_type=hdu_type, value=value)
         # add new HDU to the cache
