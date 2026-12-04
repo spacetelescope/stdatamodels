@@ -9,6 +9,7 @@ allOf:
       table:
         fits_hdu: TABLE
         default: [False, 0, 42, NaN, "foo", 42.0, 0.0, 0.0, 0.0]
+        ndim: 1
         datatype:
           - name: int8_column
             datatype: int8

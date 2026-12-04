@@ -559,7 +559,8 @@ def test_resave_duplication_bug(tmp_path):
         assert ff1["ASDF"].size == ff2["ASDF"].size
 
 
-def test_table_linking(tmp_path):
+@pytest.mark.parametrize("dimension", [None, "ndim", "max_ndim"])
+def test_table_linking(tmp_path, dimension):
     file_path = tmp_path / "test.fits"
 
     schema = {
@@ -578,6 +579,8 @@ def test_table_linking(tmp_path):
             },
         },
     }
+    if dimension is not None:
+        schema["properties"]["test_table"][dimension] = 1
 
     with DataModel(schema=schema) as dm:
         test_array = np.array([(1, 2), (3, 4)], dtype=[("A_COL", "i1"), ("B_COL", "i1")])
@@ -591,6 +594,9 @@ def test_table_linking(tmp_path):
 
     # open the model and confirm that the table was linked to an hdu
     with fits.open(file_path) as ff:
+        assert len([hdu for hdu in ff if hdu.name == "TESTTABL"]) == 1
+        assert_array_equal(ff["TESTTABL"].data["A_COL"], [1, 3])
+        assert_array_equal(ff["TESTTABL"].data["B_COL"], [2, 4])
         # read the bytes for the embedded ASDF content
         asdf_bytes = ff["ASDF"].data.tobytes()
 
