@@ -1,3 +1,4 @@
+import astropy.units as u
 import numpy as np
 import pytest
 from asdf import schema as mschema
@@ -90,16 +91,45 @@ def test_resave_duplication_bug(tmp_path):
         assert ff1["ASDF"].size == ff2["ASDF"].size
 
 
-def test_units_roundtrip(tmp_path):
+@pytest.mark.parametrize("unit", ["um", "micron", "DN / s"])
+def test_units_roundtrip(tmp_path, unit):
     m = SpecModel()
     m.spec_table = m.get_default("spec_table")
-    m.spec_table.columns["WAVELENGTH"].unit = "nm"
+    m.spec_table.columns["WAVELENGTH"].unit = unit
+    assert m.spec_table.columns["WAVELENGTH"].unit.to_string() == unit
 
     fn = tmp_path / "test1.fits"
     m.save(fn)
 
+    with fits.open(fn) as hdulist:
+        assert hdulist["EXTRACT1D"].header["TUNIT1"] == unit
+
     m = datamodels.open(fn)
-    assert m.spec_table.columns["WAVELENGTH"].unit == "nm"
+    assert isinstance(m.spec_table.columns["WAVELENGTH"].unit, u.UnitBase)
+    assert m.spec_table.columns["WAVELENGTH"].unit.to_string() == unit
+
+
+def test_unrecognized_fits_unit_roundtrip(tmp_path):
+    original = tmp_path / "original.fits"
+    resaved = tmp_path / "resaved.fits"
+
+    with SpecModel() as model:
+        model.spec_table = model.get_default("spec_table")
+        model.save(original)
+
+    with fits.open(original, mode="update") as hdulist:
+        hdulist["EXTRACT1D"].header["TUNIT1"] = "pixels"
+
+    with datamodels.open(original) as model:
+        unit = model.spec_table.columns["WAVELENGTH"].unit
+        assert isinstance(unit, u.UnrecognizedUnit)
+        assert str(unit) == "pixels"
+        model.save(resaved)
+
+    with fits.open(resaved) as hdulist:
+        assert hdulist["EXTRACT1D"].header["TUNIT1"] == "pixels"
+    with datamodels.open(resaved) as model:
+        assert str(model.spec_table.columns["WAVELENGTH"].unit) == "pixels"
 
 
 def test_flatmodel_dqdef_roundtrip(tmp_path):
