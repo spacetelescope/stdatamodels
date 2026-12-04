@@ -1031,7 +1031,7 @@ def from_fits_hdu(hdu, schema):
         # FITS-incompatible units.
         # So call Table.read, suppress warnings with unit_parse_strict='silent',
         # and then manually set units from TUNIT keywords.
-        table = Table.read(hdu, unit_parse_strict="silent")
+        table = Table.read(hdu, unit_parse_strict="silent", mask_invalid=False)
         for column, unit_string in zip(table.itercols(), unit_strings, strict=False):
             if unit_string is not None:
                 column.unit = u.Unit(unit_string, parse_strict="silent")

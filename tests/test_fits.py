@@ -3,13 +3,13 @@ import re
 import asdf.schema
 import numpy as np
 import pytest
-from astropy.table import Table
 from astropy.io import fits
-from numpy.testing import assert_allclose, assert_array_almost_equal, assert_array_equal
+from astropy.table import Table
+from numpy.testing import assert_allclose, assert_array_equal
 
 from stdatamodels import DataModel, fits_support
 
-from .models import FitsModel, PureFitsModel
+from .models import FitsModel, PureFitsModel, TableModel
 
 
 def records_equal(a, b):
@@ -388,6 +388,20 @@ def test_table_with_unsigned_int(tmp_path, ext):
     # the appropriate uint32 values).
     with DataModel(file_path, schema=schema) as dm2:
         assert_table_correct(dm2)
+
+
+def test_table_invalid_values_roundtrip_without_masking(tmp_path):
+    """Astropy Table default is to turn any array with NaNs into MaskedColumn, but we don't want that."""
+    file_path = tmp_path / "invalid_values.fits"
+    values = np.array([1.0, np.nan, np.inf, -np.inf])
+
+    with TableModel((len(values),)) as model:
+        model.table["float32_column"][:] = values
+        model.save(file_path)
+
+    with TableModel(file_path) as model:
+        assert not np.ma.isMaskedArray(model.table["float32_column"])
+        assert_array_equal(model.table["float32_column"], values)
 
 
 def test_metadata_from_fits(tmp_path):
