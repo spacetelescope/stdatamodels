@@ -8,6 +8,7 @@ from datetime import datetime
 from functools import partial
 
 import asdf
+import astropy.units as u
 import numpy as np
 from asdf import schema as asdf_schema
 from asdf import tagged, treeutil
@@ -325,7 +326,16 @@ def _make_table_hdu(hdulist, hdu_name, index, table):
         result = _make_table_hdu(ref, hdu_name, index, table)
         del ref
         return result
-    hdu = fits.BinTableHDU(data=table, name=hdu_name)
+
+    # unit strings must be stripped before call to BinTableHDU because that class
+    # requires FITS-compatible units, which we don't want to enforce.
+    unit_strings = [
+        None if column.unit is None else str(column.unit) for column in table.itercols()
+    ]
+    table_for_fits = table.copy(copy_data=False)
+    for column in table_for_fits.itercols():
+        column.unit = None
+    hdu = fits.BinTableHDU(data=table_for_fits, name=hdu_name)
     hdu.ver = index + 1
     try:
         existing = get_hdu(hdulist, hdu_name, index=index)
@@ -335,6 +345,11 @@ def _make_table_hdu(hdulist, hdu_name, index, table):
         hdulist.remove(existing)
     except AttributeError:
         pass
+
+    # put the columns into TUNIT header keywords manually
+    for column_index, unit_string in enumerate(unit_strings, start=1):
+        if unit_string is not None:
+            hdu.header[f"TUNIT{column_index}"] = unit_string
     hdulist.append(hdu)
     return hdu
 
@@ -1006,11 +1021,21 @@ def from_fits_hdu(hdu, schema):
         The data from the FITS HDU
     """
     if isinstance(hdu, fits.BinTableHDU):
-        # Table.read populates units from TUNIT keywords automatically.
-        # unit_parse_strict='silent' avoids UnitsWarning for non-standard unit strings
-        # (e.g. 'micron', 'pixel') that appear in real JWST reference files.
-        # Then _cast coerces column dtypes to match the schema (e.g. schema_wide float64).
-        return properties._cast(Table.read(hdu, unit_parse_strict="silent"), schema)
+        unit_strings = [
+            hdu.header.get(f"TUNIT{column_index}")
+            for column_index in range(1, len(hdu.columns) + 1)
+        ]
+        # Table.read populates units from TUNIT keywords automatically,
+        # but it doesn't correctly handle FITS-incompatible unit strings.
+        # unit_parse_strict='silent' avoids UnitsWarning but still the call would mangle
+        # FITS-incompatible units.
+        # So call Table.read, suppress warnings with unit_parse_strict='silent',
+        # and then manually set units from TUNIT keywords.
+        table = Table.read(hdu, unit_parse_strict="silent")
+        for column, unit_string in zip(table.itercols(), unit_strings, strict=False):
+            if unit_string is not None:
+                column.unit = u.Unit(unit_string)
+        return properties._cast(table, schema)
     # Image HDU: cast to schema dtype
     return properties._cast(hdu.data, schema)
 
