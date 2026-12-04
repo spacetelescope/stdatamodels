@@ -135,6 +135,7 @@ from .wcs_ref_models import (
     WavelengthrangeModel,
 )
 from .wfsscube import WFSSCubeModel
+from .wfssfore import WFSSForeModel
 
 __all__ = [
     "ABVegaOffsetModel",
@@ -274,6 +275,7 @@ __all__ = [
     "TsoPhotModel",
     "WFSSCombinedSpecModel",
     "WFSSCubeModel",
+    "WFSSForeModel",
     "WFSSMultiCombinedSpecModel",
     "WFSSMultiSpecModel",
     "WFSSSpecModel",

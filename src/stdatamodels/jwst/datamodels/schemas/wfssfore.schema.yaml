@@ -1,0 +1,58 @@
+%YAML 1.1
+---
+$schema: "http://stsci.edu/schemas/asdf/asdf-schema-1.1.0"
+id: "http://stsci.edu/schemas/jwst_datamodel/wfssfore.schema"
+allOf:
+- $ref: core.schema
+- type: object
+  properties:
+    meta:
+      type: object
+      properties:
+        xstart:
+          title: Starting x-coordinate of dispersed frame
+          type: integer
+          fits_keyword: NOMXSTRT
+          fits_hdu: MASK
+        ystart:
+          title: Starting y-coordinate of dispersed frame
+          type: integer
+          fits_keyword: NOMYSTRT
+          fits_hdu: MASK
+        xsize:
+          title: Size of dispersed frame in x-direction
+          type: integer
+          fits_keyword: NOMXDIM
+          fits_hdu: MASK
+        ysize:
+          title: Size of dispersed frame in y-direction
+          type: integer
+          fits_keyword: NOMYDIM
+          fits_hdu: MASK
+    data:
+      title: The POM+optics mask, 1 where good
+      fits_hdu: MASK
+      default: 0.0
+      ndim: 2
+      datatype: int32
+    throughputs:
+      type: array
+      title: An array of throughputs
+      description: Throughput data for special regions of mask
+      items:
+        allOf:
+        - type: object
+          properties:
+            pomindx:
+              title: Region identifier for the special mask area
+              fits_keyword: POMINDX
+              fits_hdu: THROUGHPUT
+              type: integer
+            throughput:
+              title: Throughput data for special region of mask
+              fits_hdu: THROUGHPUT
+              datatype:
+              - name: WAVELENGTH  
+                datatype: float64
+              - name: TRANSMISSION
+                datatype: float64
