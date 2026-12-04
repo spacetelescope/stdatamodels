@@ -109,6 +109,29 @@ def test_units_roundtrip(tmp_path, unit):
     assert m.spec_table.columns["WAVELENGTH"].unit.to_string() == unit
 
 
+def test_unrecognized_fits_unit_roundtrip(tmp_path):
+    original = tmp_path / "original.fits"
+    resaved = tmp_path / "resaved.fits"
+
+    with SpecModel() as model:
+        model.spec_table = model.get_default("spec_table")
+        model.save(original)
+
+    with fits.open(original, mode="update") as hdulist:
+        hdulist["EXTRACT1D"].header["TUNIT1"] = "pixels"
+
+    with datamodels.open(original) as model:
+        unit = model.spec_table.columns["WAVELENGTH"].unit
+        assert isinstance(unit, u.UnrecognizedUnit)
+        assert str(unit) == "pixels"
+        model.save(resaved)
+
+    with fits.open(resaved) as hdulist:
+        assert hdulist["EXTRACT1D"].header["TUNIT1"] == "pixels"
+    with datamodels.open(resaved) as model:
+        assert str(model.spec_table.columns["WAVELENGTH"].unit) == "pixels"
+
+
 def test_flatmodel_dqdef_roundtrip(tmp_path):
     """Covers an old bug where this roundtrip would fail due to
     a mix-up between signed and unsigned integer data types, leading to flag values
