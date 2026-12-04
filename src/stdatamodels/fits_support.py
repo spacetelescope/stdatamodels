@@ -1034,7 +1034,7 @@ def from_fits_hdu(hdu, schema):
         table = Table.read(hdu, unit_parse_strict="silent")
         for column, unit_string in zip(table.itercols(), unit_strings, strict=False):
             if unit_string is not None:
-                column.unit = u.Unit(unit_string)
+                column.unit = u.Unit(unit_string, parse_strict="silent")
         return properties._cast(table, schema)
     # Image HDU: cast to schema dtype
     return properties._cast(hdu.data, schema)
