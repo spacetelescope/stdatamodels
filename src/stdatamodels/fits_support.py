@@ -358,6 +358,9 @@ def _fits_array_writer(fits_context, validator, _, instance, schema, fits_hdu_ca
             index = 0
 
         hdu = _make_table_hdu(fits_context.hdulist, hdu_name, index, instance)
+        if fits_hdu_cache is not None:
+            pair = _get_hdu_pair(hdu_name, index=index)
+            fits_hdu_cache[pair] = hdu
     else:
         instance = np.asanyarray(instance)
 
