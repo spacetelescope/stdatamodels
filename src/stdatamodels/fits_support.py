@@ -594,7 +594,11 @@ def _normalize_arrays(tree):
 
     def normalize_array(node):
         if isinstance(node, np.ndarray):
-            return np.ascontiguousarray(node)
+            # We can't use np.ascontiguousarray because it converts FITS_rec
+            # to vanilla np.ndarray, which results in misinterpretation of
+            # unsigned int values.
+            if not node.flags.c_contiguous:
+                node = node.copy()
         return node
 
     return treeutil.walk_and_modify(tree, normalize_array)
