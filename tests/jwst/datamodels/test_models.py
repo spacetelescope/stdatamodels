@@ -883,7 +883,8 @@ def test_nirspec_flat_table_migration(tmp_path, model, shape):
         m.quadrants[0].flat_table = make_data(m.quadrants[0].get_dtype("flat_table"))
     else:
         m.flat_table = make_data(m.get_dtype("flat_table"))
-    m.save(fn)
+    with pytest.warns(ValidationWarning, match="Model.meta is missing values"):
+        m.save(fn)
     fn2 = tmp_path / "test2.fits"
     with fits.open(fn) as ff:
         for ext in ff:
