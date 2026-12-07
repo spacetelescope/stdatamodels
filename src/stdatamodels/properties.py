@@ -5,6 +5,7 @@ from collections.abc import Mapping
 
 import numpy as np
 from asdf.tags.core import ndarray
+from astropy.io import fits
 from astropy.table import Table
 
 from . import schema as mschema
@@ -75,6 +76,10 @@ def _as_table(val, schema):
     """
     allow_extra_columns = schema.get("allow_extra_columns", False)
     schema_datatypes = schema["datatype"]
+
+    # Decode FITS scaling before coercing the record to the schema dtype.
+    if isinstance(val, fits.FITS_rec):
+        val = Table(val)
 
     # Preserve column units from an input Table before converting to numpy.
     units = {}
