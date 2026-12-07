@@ -573,9 +573,13 @@ def _create_tagged_dict_for_fits_array(hdu, hdu_index):
     )
 
 
+def _fits_rec_to_array(record):
+    return Table(record).as_array()
+
+
 def _normalize_arrays(tree):
     """
-    Convert arrays in the tree to C-contiguous.
+    Convert FITS records to arrays and make arrays in the tree C-contiguous.
 
     They are written to disk by astropy.io.fits in C-contiguous, and we
     don't want the asdf library to notice the change in memory
@@ -589,16 +593,17 @@ def _normalize_arrays(tree):
     Returns
     -------
     tree : dict
-        The ASDF tree with all arrays converted to C-contiguous.
+        The ASDF tree with FITS records converted and arrays made C-contiguous.
     """
 
     def normalize_array(node):
+        if isinstance(node, fits.FITS_rec):
+            # Although table-type data should typically be Astropy Table objects,
+            # this conditional can be hit when model type coercion makes it so a table
+            # in the ASDF tree is no longer in the schema and takes a separate load path
+            node = _fits_rec_to_array(node)
         if isinstance(node, np.ndarray):
-            # We can't use np.ascontiguousarray because it converts FITS_rec
-            # to vanilla np.ndarray, which results in misinterpretation of
-            # unsigned int values.
-            if not node.flags.c_contiguous:
-                node = node.copy()
+            return np.ascontiguousarray(node)
         return node
 
     return treeutil.walk_and_modify(tree, normalize_array)
@@ -861,9 +866,11 @@ def _load_extra_fits(hdulist, known_keywords, known_datas, tree):
 
             if hdu not in known_datas:
                 if hdu.data is not None:
-                    # FITS_rec is just pushed into plain array
-                    # is this bad?
-                    data = np.asarray(hdu.data) if isinstance(hdu.data, fits.FITS_rec) else hdu.data
+                    data = (
+                        _fits_rec_to_array(hdu.data)
+                        if isinstance(hdu.data, fits.FITS_rec)
+                        else hdu.data
+                    )
                     properties.put_value(["extra_fits", hdu.name, "data"], data, tree)
 
 
