@@ -115,6 +115,34 @@ def test_extra_fits_unsigned_table_roundtrip(tmp_path):
         assert_array_equal(hdulist["EXTRA"].data["VALUE"], values)
 
 
+@pytest.mark.parametrize("extension", ["fits", "asdf"])
+def test_assign_fits_rec_with_unsigned_column(tmp_path, extension):
+    """
+    Cover a bug when FITS_rec directly assigned to attribute with table schema.
+
+    A previous version would naively convert FITS_rec to np array,
+    which exposes the unsigned int bug.
+    """
+    original = tmp_path / "original.fits"
+    output = tmp_path / f"assigned.{extension}"
+    values = np.array([0, 1, 2**15, 2**16 - 1], dtype=np.uint16)
+
+    with TableModel((len(values),)) as model:
+        model.table["uint16_column"][:] = values
+        model.save(original)
+
+    with fits.open(original) as hdulist, TableModel() as model:
+        record = hdulist["TABLE"].data
+        assert_array_equal(record["uint16_column"], values)
+        model.table = record
+        assert isinstance(model.table, Table)
+        assert_array_equal(model.table["uint16_column"], values)
+        model.save(output)
+
+    with TableModel(output) as model:
+        assert_array_equal(model.table["uint16_column"], values)
+
+
 def test_asdf_extension_data_is_view(tmp_path):
     """
     Ensure that array-like data are not duplicated in the asdf extension.
