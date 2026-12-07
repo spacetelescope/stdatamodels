@@ -93,6 +93,28 @@ def test_extra_fits(tmp_path):
         assert any(h for h in dm.extra_fits.PRIMARY.header if h == ["FOO", "BAR", ""])
 
 
+def test_extra_fits_unsigned_table_roundtrip(tmp_path):
+    """Test that unsigned int tables are preserved properly in extra_fits."""
+    original = tmp_path / "original.fits"
+    resaved = tmp_path / "resaved.fits"
+    values = np.array([0, 1, 2**31, 2**32 - 1], dtype=np.uint32)
+    table = np.empty(len(values), dtype=[("VALUE", np.uint32)])
+    table["VALUE"] = values
+
+    with fits.HDUList([fits.PrimaryHDU(), fits.BinTableHDU(table, name="EXTRA")]) as hdulist:
+        hdulist.writeto(original)
+
+    with fits.open(original) as hdulist:
+        assert_array_equal(hdulist["EXTRA"].data["VALUE"], values)
+
+    with DataModel(original) as model:
+        assert_array_equal(model.instance["extra_fits"]["EXTRA"]["data"]["VALUE"], values)
+        model.save(resaved)
+
+    with fits.open(resaved) as hdulist:
+        assert_array_equal(hdulist["EXTRA"].data["VALUE"], values)
+
+
 def test_asdf_extension_data_is_view(tmp_path):
     """
     Ensure that array-like data are not duplicated in the asdf extension.
@@ -621,6 +643,29 @@ def test_table_for_non_schema_data(tmp_path):
     )
     fn = tmp_path / "test.fits"
     m.save(fn)
+
+
+def test_legacy_fits_linked_table_roundtrip(tmp_path):
+    original = tmp_path / "original.fits"
+    resaved = tmp_path / "resaved.fits"
+    values = np.array([0, 1, 2**15, 2**16 - 1], dtype=np.uint16)
+
+    # create table with uint values, save it somewhere schema-defined for this model
+    with TableModel((len(values),)) as model:
+        model.table["uint16_column"][:] = values
+        model.save(original)
+
+    # model type is coerced to something where `table` isn't defined, even though
+    # it's already in the asdf tree. This leads to a different load path,
+    # where `fits_support._normalize_arrays` can be called directly on FITS_rec
+    with DataModel(original) as model:
+        assert isinstance(model.instance["table"], fits.FITS_rec)
+        assert_array_equal(model.instance["table"]["uint16_column"], values)
+        model.save(resaved)
+
+    with DataModel(resaved) as model:
+        assert_array_equal(model.instance["table"]["uint16_column"], values)
+        assert_array_equal(model.instance["extra_fits"]["TABLE"]["data"]["uint16_column"], values)
 
 
 def test_simple_array(tmp_path):
