@@ -134,7 +134,8 @@ def test_assign_fits_rec_with_unsigned_column(tmp_path, extension):
     with fits.open(original) as hdulist, TableModel() as model:
         record = hdulist["TABLE"].data
         assert_array_equal(record["uint16_column"], values)
-        model.table = record
+        with pytest.warns(UserWarning, match="Attempting to coerce FITS_rec to astropy Table"):
+            model.table = record
         assert isinstance(model.table, Table)
         assert_array_equal(model.table["uint16_column"], values)
         model.save(output)
