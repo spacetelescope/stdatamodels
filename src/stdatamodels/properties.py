@@ -1,6 +1,7 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
 import copy
+import warnings
 from collections.abc import Mapping
 
 import numpy as np
@@ -79,6 +80,13 @@ def _as_table(val, schema):
 
     # Decode FITS scaling before coercing the record to the schema dtype.
     if isinstance(val, fits.FITS_rec):
+        warnings.warn(
+            "Attempting to coerce FITS_rec to astropy Table. FITS_rec is not intended "
+            "to be a public-facing class, and conversions like this can sometimes expose "
+            "bugs, including silent data corruption",
+            category=UserWarning,
+            stacklevel=2,
+        )
         val = Table(val)
 
     # Preserve column units from an input Table before converting to numpy.
