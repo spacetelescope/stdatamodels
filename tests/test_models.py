@@ -502,6 +502,17 @@ def test_update_from_dict(tmp_path):
         assert af["baz"] == 42
 
 
+def test_update_from_dict_skips_tables():
+    with TableModel((1,)) as source, TableModel((1,)) as target:
+        source.table["int16_column"][:] = 42
+        target.table["int16_column"][:] = 1
+
+        target.update({"table": source.table, "meta": {"origin": "updated"}})
+
+        np.testing.assert_array_equal(target.table["int16_column"], [1])
+        assert target.meta.origin == "updated"
+
+
 def test_update_validates_on_assignment():
     """Test that update validates attributes on assignment by default."""
     with ValidationModel() as target:

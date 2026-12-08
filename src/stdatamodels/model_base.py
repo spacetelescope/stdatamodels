@@ -873,7 +873,7 @@ class DataModel(properties.ObjectNode):
         If ``extra_fits`` is True it will also update from the extra_fits subtree.
         Attributes not meeting these criteria will be silently ignored.
         The ``update`` method skips a WCS object, if present.
-        The ``update`` method skips arrays.
+        The ``update`` method skips arrays and tables.
 
         Parameters
         ----------
@@ -918,7 +918,7 @@ class DataModel(properties.ObjectNode):
             mschema.walk_schema(d._schema, hdu_keywords_from_schema, hdu_keywords)
             source = d._instance
         else:
-            hdu_keywords = None  # no schema filter; copy all non-array leaves
+            hdu_keywords = None  # no schema filter; copy all non-array and non-table leaves
             source = d
 
         # Single-pass recursive walk: assign leaf values directly to self,
@@ -934,7 +934,7 @@ class DataModel(properties.ObjectNode):
             elif isinstance(node, list):
                 for i, val in enumerate(node):
                     assign_leaves(val, path + (i,))
-            elif not isinstance(node, np.ndarray):
+            elif not isinstance(node, (np.ndarray, Table)):
                 if path not in _PROTECTED_PATHS:
                     if hdu_keywords is None or path in hdu_keywords:
                         try:
@@ -971,8 +971,8 @@ class DataModel(properties.ObjectNode):
         Parameters
         ----------
         include_arrays : bool
-            If `True`, include arrays in the output.  If `False`, exclude
-            arrays.  Default is `True`.
+            If `True`, include arrays and tables in the output. If `False`,
+            exclude them. Default is `True`.
 
         Returns
         -------
@@ -993,7 +993,7 @@ class DataModel(properties.ObjectNode):
             return {
                 key: convert_val(val)
                 for (key, val) in self.items()
-                if not isinstance(val, (np.ndarray, NDArrayType))
+                if not isinstance(val, (np.ndarray, NDArrayType, Table))
             }
 
     @property
