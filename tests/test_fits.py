@@ -116,9 +116,20 @@ def test_extra_fits_unsigned_table_roundtrip(tmp_path):
 
 
 @pytest.mark.parametrize("extension", ["fits", "asdf"])
-def test_assign_fits_rec_with_unsigned_column(tmp_path, extension):
+@pytest.mark.parametrize(
+    ("unit", "fits_unit", "loaded_unit"),
+    [
+        (None, None, None),
+        ("um", "um", "um"),
+        ("micron", "um", "um"),
+        ("m / s", "m s-1", "m / s"),
+        ("DN / s", "DN / s", "DN / s"),
+        ("pixels", "pixels", "pixels"),
+    ],
+)
+def test_assign_fits_rec_with_unsigned_column(tmp_path, extension, unit, fits_unit, loaded_unit):
     """
-    Cover a bug when FITS_rec directly assigned to attribute with table schema.
+    Preserve unsigned values and units when assigning a FITS_rec directly.
 
     A previous version would naively convert FITS_rec to np array,
     which exposes the unsigned int bug.
@@ -131,17 +142,80 @@ def test_assign_fits_rec_with_unsigned_column(tmp_path, extension):
         model.table["uint16_column"][:] = values
         model.save(original)
 
+    with fits.open(original, mode="update") as hdulist:
+        column_index = hdulist["TABLE"].columns.names.index("uint16_column") + 1
+        if unit is not None:
+            hdulist["TABLE"].header[f"TUNIT{column_index}"] = unit
+
     with fits.open(original) as hdulist, TableModel() as model:
         record = hdulist["TABLE"].data
         assert_array_equal(record["uint16_column"], values)
+        assert record.columns["uint16_column"].unit == unit
         with pytest.warns(UserWarning, match="Attempting to coerce FITS_rec to astropy Table"):
             model.table = record
         assert isinstance(model.table, Table)
         assert_array_equal(model.table["uint16_column"], values)
+        assigned_unit = model.table["uint16_column"].unit
+        assert (str(assigned_unit) if assigned_unit is not None else None) == unit
+        assert model.table["int16_column"].unit is None
         model.save(output)
 
     with TableModel(output) as model:
         assert_array_equal(model.table["uint16_column"], values)
+        actual_unit = model.table["uint16_column"].unit
+        assert (str(actual_unit) if actual_unit is not None else None) == loaded_unit
+
+    if extension == "fits":
+        with fits.open(output) as hdulist:
+            assert hdulist["TABLE"].header.get(f"TUNIT{column_index}") == fits_unit
+
+
+def test_assign_fits_rec_units_with_reordered_and_extra_columns(tmp_path):
+    schema = {
+        "type": "object",
+        "properties": {
+            "table": {
+                "allow_extra_columns": True,
+                "datatype": [
+                    {"name": "value", "datatype": "uint32"},
+                    {"name": "wavelength", "datatype": "float32"},
+                ],
+            }
+        },
+    }
+    data = np.array(
+        [(1.5, 65535, 3.0)],
+        dtype=[("Wavelength", "f8"), ("VALUE", "u2"), ("EXTRA", "f4")],
+    )
+    hdu = fits.BinTableHDU(data, name="TABLE")
+    for index, unit in enumerate(("micron", "pixels", "DN / s"), start=1):
+        hdu.header[f"TUNIT{index}"] = unit
+    path = tmp_path / "input.fits"
+    fits.HDUList([fits.PrimaryHDU(), hdu]).writeto(path)
+
+    with fits.open(path) as hdulist, DataModel(schema=schema) as model:
+        with pytest.warns(UserWarning, match="Attempting to coerce FITS_rec to astropy Table"):
+            model.table = hdulist["TABLE"].data
+        assert model.table.colnames == ["value", "wavelength", "EXTRA"]
+        assert_array_equal(model.table["value"], [65535])
+        assert str(model.table["value"].unit) == "pixels"
+        assert str(model.table["wavelength"].unit) == "micron"
+        assert str(model.table["EXTRA"].unit) == "DN / s"
+
+
+def test_assign_fits_rec_without_column_definitions():
+    schema = {
+        "type": "object",
+        "properties": {"table": {"datatype": [{"name": "value", "datatype": "int32"}]}},
+    }
+    record = fits.FITS_rec(np.array([(1,), (2,)], dtype=[("value", "i4")]))
+    assert record.columns is None
+
+    with DataModel(schema=schema) as model:
+        with pytest.warns(UserWarning, match="Attempting to coerce FITS_rec to astropy Table"):
+            model.table = record
+        assert_array_equal(model.table["value"], [1, 2])
+        assert model.table["value"].unit is None
 
 
 def test_asdf_extension_data_is_view(tmp_path):
