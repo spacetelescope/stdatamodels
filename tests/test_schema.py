@@ -4,6 +4,7 @@ import pytest
 from asdf.exceptions import ValidationError
 from asdf.tags.core import NDArrayType
 from astropy.modeling import models
+from astropy.table import Table
 from numpy.testing import assert_array_equal
 
 from stdatamodels import DataModel
@@ -150,6 +151,141 @@ def test_table_array_shape_ndim(filename, tmp_path):
                     [[37.5, 38.0], [39.0, 40.0], [41.0, 42.0]],
                 )
             ]
+
+
+@pytest.mark.parametrize("as_table", [False, True])
+def test_table_assignment_reorders_and_casts_columns(as_table):
+    schema = {
+        "type": "object",
+        "properties": {
+            "table": {
+                "allow_extra_columns": True,
+                "datatype": [
+                    {"name": "vector", "datatype": "float32", "ndim": 1},
+                    {"name": "scalar", "datatype": "int16"},
+                ],
+            }
+        },
+    }
+    data = np.array(
+        [(7, [1.0, 2.0], 42)],
+        dtype=[("SCALAR", "i4"), ("VECTOR", "f8", (2,)), ("extra", "i4")],
+    )
+    value = Table(data) if as_table else data
+
+    with DataModel(schema=schema) as model:
+        model.table = value
+        assert model.table.colnames == ["vector", "scalar", "extra"]
+        assert model.table["vector"].dtype == np.dtype("float32")
+        assert model.table["scalar"].dtype == np.dtype("int16")
+        assert_array_equal(model.table["vector"], [[1.0, 2.0]])
+        assert_array_equal(model.table["scalar"], [7])
+        assert_array_equal(model.table["extra"], [42])
+
+    assert value.dtype.names == ("SCALAR", "VECTOR", "extra")
+
+
+def test_table_assignment_rejects_missing_or_extra_columns():
+    schema = {
+        "type": "object",
+        "properties": {"table": {"datatype": [{"name": "required", "datatype": "int32"}]}},
+    }
+    with DataModel(schema=schema) as model:
+        with pytest.raises(ValueError, match="Column names don't match schema"):
+            model.table = Table({"other": [1]})
+        with pytest.raises(ValueError, match="Column names don't match schema"):
+            model.table = Table({"required": [1], "extra": [2]})
+
+
+def test_table_assignment_with_unnamed_and_shaped_fields():
+    schema = {
+        "type": "object",
+        "properties": {
+            "table": {
+                "datatype": [
+                    {"name": "vector", "datatype": "float32", "shape": [3]},
+                    "int16",
+                ]
+            }
+        },
+    }
+    value = Table({"vector": [[1.0, 2.0]], "f1": [7]})
+
+    with DataModel(schema=schema) as model:
+        model.table = value
+        assert_array_equal(model.table["vector"], [[1.0, 2.0, 0.0]])
+        assert model.table["vector"].dtype == np.dtype("float32")
+        assert model.table["f1"].dtype == np.dtype("int16")
+        assert_array_equal(model.table["f1"], [7])
+
+
+@pytest.mark.parametrize("input_type", ["numpy", "table"])
+@pytest.mark.parametrize("extension", ["asdf", "fits"])
+def test_table_assignment_discards_masks(tmp_path, input_type, extension):
+    schema = {
+        "$schema": "http://stsci.edu/schemas/asdf/asdf-schema-1.1.0",
+        "type": "object",
+        "properties": {
+            "meta": {"type": "object", "properties": {}},
+            "table": {
+                "fits_hdu": "TABLE",
+                "allow_extra_columns": True,
+                "datatype": [{"name": "vector", "datatype": "float32", "shape": [3]}],
+            },
+        },
+    }
+    data = np.array([([1.0, 2.0], 7)], dtype=[("vector", "f8", (2,)), ("extra", "i4")])
+    value = np.ma.array(
+        data,
+        mask=[([False, True], True)],
+    )
+    if input_type == "table":
+        value = Table(value, masked=True)
+    output = tmp_path / f"table.{extension}"
+
+    with DataModel(schema=schema) as model:
+        with pytest.warns(UserWarning, match="Masked arrays are not supported"):
+            model.table = value
+        assert not np.ma.isMaskedArray(model.table["vector"])
+        assert not np.ma.isMaskedArray(model.table["extra"])
+        assert_array_equal(model.table["vector"], [[1.0, 2.0, 0.0]])
+        assert_array_equal(model.table["extra"], [7])
+        model.save(output)
+
+    with DataModel(output, schema=schema) as model:
+        assert not np.ma.isMaskedArray(model.table["vector"])
+        assert not np.ma.isMaskedArray(model.table["extra"])
+        assert_array_equal(model.table["vector"], [[1.0, 2.0, 0.0]])
+        assert_array_equal(model.table["extra"], [7])
+
+    assert_array_equal(np.ma.getmaskarray(value["vector"]), [[False, True]])
+    assert_array_equal(np.ma.getmaskarray(value["extra"]), [True])
+
+
+@pytest.mark.parametrize("rows", [[], [(1, [1.0, 2.0]), (2, [3.0, 4.0])]])
+def test_table_assignment_from_list(rows):
+    schema = {
+        "type": "object",
+        "properties": {
+            "table": {
+                "datatype": [
+                    {"name": "scalar", "datatype": "int16"},
+                    {"name": "vector", "datatype": "float32", "shape": [2]},
+                ]
+            }
+        },
+    }
+
+    with DataModel(schema=schema) as model:
+        model.table = rows
+        assert model.table["scalar"].dtype == np.dtype("int16")
+        assert model.table["vector"].dtype == np.dtype("float32")
+        assert model.table["vector"].shape == (len(rows), 2)
+        if rows:
+            assert_array_equal(model.table["scalar"], [1, 2])
+            assert_array_equal(model.table["vector"], [[1.0, 2.0], [3.0, 4.0]])
+        with pytest.raises(ValueError):
+            model.table = [(1, [1.0, 2.0, 3.0])]
 
 
 def test_implicit_creation_lower_dimensionality():
