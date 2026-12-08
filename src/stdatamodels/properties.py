@@ -7,7 +7,7 @@ from collections.abc import Mapping
 import numpy as np
 from asdf.tags.core import ndarray
 from astropy.io import fits
-from astropy.table import Table
+from astropy.table import Column, Table
 
 from . import schema as mschema
 from . import util, validate
@@ -59,9 +59,8 @@ def _as_table(val, schema):
     """
     Convert val to an astropy Table matching the schema's structured datatype.
 
-    If val is already Table, must still convert to array, then validate, then convert back.
-    This handles the case where a user-defined Table might have columns with incorrect data
-    type, or when a file is loaded with a different schema like in test_fits.test_replace_table.
+    Columns are matched and coerced to the schema even when val is already a Table.
+    Masks are discarded with a warning; the underlying values are retained.
 
     Parameters
     ----------
@@ -78,33 +77,60 @@ def _as_table(val, schema):
     allow_extra_columns = schema.get("allow_extra_columns", False)
     schema_datatypes = schema["datatype"]
 
-    # Decode FITS scaling before coercing the record to the schema dtype.
     if isinstance(val, fits.FITS_rec):
         warnings.warn(
             "Attempting to coerce FITS_rec to astropy Table. FITS_rec is not intended "
             "to be a public-facing class, and conversions like this can sometimes expose "
-            "bugs, including silent data corruption",
+            "bugs, including silent data corruption.",
             category=UserWarning,
             stacklevel=2,
         )
+    # Lists have no column names or dtypes; infer their shapes before constructing a
+    # schema-typed Table below, rather than letting Table infer types from the rows.
+    if not isinstance(val, list):
         val = Table(val)
+        if any(np.ma.isMaskedArray(column) for column in val.itercols()):
+            warnings.warn(
+                "Masked arrays are not supported; masks will be discarded.",
+                category=UserWarning,
+                stacklevel=2,
+            )
+            columns = [
+                Column(np.ma.getdata(column)) if np.ma.isMaskedArray(column) else column
+                for column in val.itercols()
+            ]
+            val = Table(columns, meta=val.meta, copy=False)
 
-    # Preserve column units from an input Table before converting to numpy.
-    units = {}
     if isinstance(val, Table):
-        for col in val.columns.values():
-            if col.unit is not None:
-                units[col.name] = col.unit
-        val = np.array(val)
+        input_names = val.colnames
+        schema_names = ndarray.asdf_datatype_to_numpy_dtype(schema_datatypes).names
+        input_lower = [name.lower() for name in input_names]
+        schema_lower = [name.lower() for name in schema_names]
+        missing = set(schema_lower) - set(input_lower)
+        extra = set(input_lower) - set(schema_lower)
+        if missing or (extra and not allow_extra_columns):
+            raise ValueError(
+                f"Column names don't match schema. Schema has {missing}. Data has {extra}"
+            )
+        if len(set(input_lower)) != len(input_lower):
+            raise ValueError("Column names must be unique ignoring case")
+        input_by_name = dict(zip(input_lower, input_names, strict=True))
 
-    # Handle shape info for nested array columns, inferred from the first row.
+    # Infer unspecified column shapes from the input.
     if len(val):
         schema_datatypes = copy.deepcopy(schema_datatypes)
-        for t, v in zip(schema_datatypes, val[0], strict=False):
+        if isinstance(val, Table):
+            columns = (val[input_by_name[name]] for name in schema_lower)
+            # Object columns can contain arrays whose shape differs from the column shape.
+            shapes = (
+                np.shape(column[0]) if column.dtype.kind == "O" else column.shape[1:]
+                for column in columns
+            )
+        else:
+            shapes = (np.shape(value) for value in val[0])
+        for t, shape in zip(schema_datatypes, shapes, strict=False):
             if not isinstance(t, Mapping):
                 continue
-            aval = np.asanyarray(v)
-            shape = aval.shape
             val_ndim = len(shape)
             if "ndim" in t and val_ndim != t["ndim"]:
                 raise ValueError(
@@ -123,18 +149,39 @@ def _as_table(val, schema):
 
     dtype = ndarray.asdf_datatype_to_numpy_dtype(schema_datatypes)
 
-    # Convert list of tuples to a numpy structured array first.
     if isinstance(val, list):
-        val = np.array(val, dtype=dtype)
+        # Explicit columns also support empty lists and enforce schema shapes on assignment.
+        table = Table(
+            [
+                Column(name=name, dtype=dtype[name].base, shape=dtype[name].shape, length=len(val))
+                for name in dtype.names
+            ]
+        )
+        for index, row in enumerate(val):
+            table[index] = row
+        return table
 
-    # Coerce to the target dtype/column names.
-    coerced = util.gentle_asarray(val, dtype, allow_extra_columns=allow_extra_columns)
-    result = Table(coerced)
-    # Restore units that were on the input Table.
-    for col_name, unit in units.items():
-        if col_name in result.columns:
-            result[col_name].unit = unit
-    return result
+    for name in dtype.names:
+        original_name = input_by_name[name.lower()]
+        column = val[original_name]
+        field_dtype = dtype[name]
+        if column.shape[1:] != field_dtype.shape:
+            # Match NumPy structured casting when a schema specifies a different shape.
+            source_dtype = np.dtype([("value", column.dtype, column.shape[1:])])
+            target_dtype = np.dtype([("value", field_dtype)])
+            source = np.empty(len(column), dtype=source_dtype)
+            source["value"] = column
+            data = source.astype(target_dtype)["value"]
+            column = column.copy(data=data)
+        elif column.dtype != field_dtype.base:
+            column = column.astype(field_dtype.base)
+        if column is not val[original_name]:
+            val.replace_column(original_name, column)
+        if original_name != name:
+            val.rename_column(original_name, name)
+
+    extra_names = [name for name in input_names if name.lower() not in schema_lower]
+    return val[list(dtype.names) + extra_names]
 
 
 def _get_schema_type(schema):

@@ -146,6 +146,10 @@ since this would make files less portable).
     May be either an integer (for a single-dimensional shape),
     or a list of integers.
 
+When a masked array or a table with masked columns is assigned to a
+schema-defined table, a warning is emitted and the masks are discarded.
+The underlying values, not the fill values, are retained.
+
 FITS-specific Schema Attributes
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
