@@ -70,6 +70,19 @@ def test_to_flat_dict():
         assert "data" not in d
 
 
+def test_to_flat_dict_table():
+    with TableModel((1,)) as model:
+        model.meta.origin = "FOO"
+        model.table["int16_column"][:] = 42
+
+        flat = model.to_flat_dict()
+        assert_array_equal(flat["table"]["int16_column"], [42])
+
+        flat = model.to_flat_dict(include_arrays=False)
+        assert flat["meta.origin"] == "FOO"
+        assert "table" not in flat
+
+
 def test_to_flat_dict_ndarraytype(tmp_path):
     file_path = tmp_path / "test.asdf"
 
