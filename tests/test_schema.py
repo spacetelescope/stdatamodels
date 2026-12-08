@@ -87,6 +87,23 @@ def test_to_flat_dict_ndarraytype(tmp_path):
         assert "data" not in d
 
 
+def test_unnamed_structured_array_assignment():
+    schema = {
+        "type": "object",
+        "properties": {"array": {"datatype": ["int16", "float32"], "allow_extra_columns": True}},
+    }
+    value = np.array([(1.5, 7)], dtype=[("F1", "f8"), ("F0", "i4")])
+    extra = np.zeros(1, dtype=[("f0", "i2"), ("f1", "f4"), ("extra", "i4")])
+
+    with DataModel(schema=schema) as model:
+        model.array = value
+        assert model.array.dtype.names == ("f0", "f1")
+        assert_array_equal(model.array["f0"], [7])
+        assert_array_equal(model.array["f1"], [1.5])
+        with pytest.raises(ValueError, match="Column names don't match schema"):
+            model.array = extra
+
+
 @pytest.mark.parametrize("filename", ["test.asdf", "test.fits"])
 def test_table_array_shape_ndim(filename, tmp_path):
     file_path = tmp_path / filename
