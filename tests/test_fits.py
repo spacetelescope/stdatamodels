@@ -117,17 +117,18 @@ def test_extra_fits_unsigned_table_roundtrip(tmp_path):
 
 @pytest.mark.parametrize("extension", ["fits", "asdf"])
 @pytest.mark.parametrize(
-    ("unit", "fits_unit", "loaded_unit"),
+    ("unit", "assigned_unit", "asdf_unit"),
     [
         (None, None, None),
         ("um", "um", "um"),
-        ("micron", "um", "um"),
-        ("m / s", "m s-1", "m / s"),
+        ("Celsius", "deg_C", "deg_C"),
+        ("micron", "micron", "um"),
+        ("m / s", "m / s", "m / s"),
         ("DN / s", "DN / s", "DN / s"),
         ("pixels", "pixels", "pixels"),
     ],
 )
-def test_assign_fits_rec_with_unsigned_column(tmp_path, extension, unit, fits_unit, loaded_unit):
+def test_assign_fits_rec_with_unsigned_column(tmp_path, extension, unit, assigned_unit, asdf_unit):
     """
     Preserve unsigned values and units when assigning a FITS_rec directly.
 
@@ -155,19 +156,20 @@ def test_assign_fits_rec_with_unsigned_column(tmp_path, extension, unit, fits_un
             model.table = record
         assert isinstance(model.table, Table)
         assert_array_equal(model.table["uint16_column"], values)
-        assigned_unit = model.table["uint16_column"].unit
-        assert (str(assigned_unit) if assigned_unit is not None else None) == unit
+        actual_unit = model.table["uint16_column"].unit
+        assert (str(actual_unit) if actual_unit is not None else None) == assigned_unit
         assert model.table["int16_column"].unit is None
         model.save(output)
 
     with TableModel(output) as model:
         assert_array_equal(model.table["uint16_column"], values)
         actual_unit = model.table["uint16_column"].unit
+        loaded_unit = assigned_unit if extension == "fits" else asdf_unit
         assert (str(actual_unit) if actual_unit is not None else None) == loaded_unit
 
     if extension == "fits":
         with fits.open(output) as hdulist:
-            assert hdulist["TABLE"].header.get(f"TUNIT{column_index}") == fits_unit
+            assert hdulist["TABLE"].header.get(f"TUNIT{column_index}") == assigned_unit
 
 
 def test_assign_fits_rec_units_with_reordered_and_extra_columns(tmp_path):

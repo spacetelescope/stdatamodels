@@ -329,21 +329,9 @@ def _make_table_hdu(hdulist, hdu_name, index, table):
 
     # unit strings must be stripped before call to BinTableHDU because that class
     # will raise on unit strings FITS does not recognize, but we want to preserve those.
-    unit_strings = []
-    for column in table.itercols():
-        unit = column.unit
-        if unit is None:
-            unit_strings.append(None)
-        elif isinstance(unit, u.UnrecognizedUnit):
-            unit_strings.append(str(unit))
-        else:
-            try:
-                # Convert Astropy-recognized but FITS-incompatible units
-                # to their FITS-compatible counterparts
-                unit_strings.append(unit.to_string(format="fits"))
-            except (ValueError, u.UnitsError):
-                # If that fails just let the string pass as-is
-                unit_strings.append(str(unit))
+    unit_strings = [
+        None if column.unit is None else str(column.unit) for column in table.itercols()
+    ]
     table_for_fits = table.copy(copy_data=False)
     for column in table_for_fits.itercols():
         column.unit = None
