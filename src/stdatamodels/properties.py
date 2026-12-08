@@ -4,6 +4,7 @@ import copy
 import warnings
 from collections.abc import Mapping
 
+import astropy.units as u
 import numpy as np
 from asdf.tags.core import ndarray
 from astropy.io import fits
@@ -60,6 +61,7 @@ def _as_table(val, schema):
     Convert val to an astropy Table matching the schema's structured datatype.
 
     Columns are matched and coerced to the schema even when val is already a Table.
+    Column units on FITS records are preserved when present.
     Masks are discarded with a warning; the underlying values are retained.
 
     Parameters
@@ -77,6 +79,7 @@ def _as_table(val, schema):
     allow_extra_columns = schema.get("allow_extra_columns", False)
     schema_datatypes = schema["datatype"]
 
+    fits_columns = None
     if isinstance(val, fits.FITS_rec):
         warnings.warn(
             "Attempting to coerce FITS_rec to astropy Table. FITS_rec is not intended "
@@ -85,10 +88,15 @@ def _as_table(val, schema):
             category=UserWarning,
             stacklevel=2,
         )
+        fits_columns = val.columns
     # Lists have no column names or dtypes; infer their shapes before constructing a
     # schema-typed Table below, rather than letting Table infer types from the rows.
     if not isinstance(val, list):
         val = Table(val)
+        if fits_columns is not None:
+            for fits_column, column in zip(fits_columns, val.itercols(), strict=True):
+                if fits_column.unit is not None:
+                    column.unit = u.Unit(fits_column.unit, parse_strict="silent")
         if any(np.ma.isMaskedArray(column) for column in val.itercols()):
             warnings.warn(
                 "Masked arrays are not supported; masks will be discarded.",

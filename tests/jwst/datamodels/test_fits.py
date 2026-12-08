@@ -91,8 +91,16 @@ def test_resave_duplication_bug(tmp_path):
         assert ff1["ASDF"].size == ff2["ASDF"].size
 
 
-@pytest.mark.parametrize("unit", ["um", "micron", "DN / s"])
-def test_units_roundtrip(tmp_path, unit):
+@pytest.mark.parametrize(
+    ("unit", "fits_unit", "loaded_unit"),
+    [
+        ("um", "um", "um"),
+        ("micron", "um", "um"),
+        ("m / s", "m s-1", "m / s"),
+        ("DN / s", "DN / s", "DN / s"),
+    ],
+)
+def test_units_roundtrip(tmp_path, unit, fits_unit, loaded_unit):
     m = SpecModel()
     m.spec_table = m.get_default("spec_table")
     m.spec_table.columns["WAVELENGTH"].unit = unit
@@ -100,13 +108,14 @@ def test_units_roundtrip(tmp_path, unit):
 
     fn = tmp_path / "test1.fits"
     m.save(fn)
+    assert m.spec_table.columns["WAVELENGTH"].unit.to_string() == unit
 
     with fits.open(fn) as hdulist:
-        assert hdulist["EXTRACT1D"].header["TUNIT1"] == unit
+        assert hdulist["EXTRACT1D"].header["TUNIT1"] == fits_unit
 
     m = datamodels.open(fn)
     assert isinstance(m.spec_table.columns["WAVELENGTH"].unit, u.UnitBase)
-    assert m.spec_table.columns["WAVELENGTH"].unit.to_string() == unit
+    assert m.spec_table.columns["WAVELENGTH"].unit.to_string() == loaded_unit
 
 
 def test_unrecognized_fits_unit_roundtrip(tmp_path):
