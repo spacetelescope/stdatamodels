@@ -1,0 +1,1 @@
+Add a ``reference_pixel`` list to NIRCam specwcs models, for DHS mode support.
