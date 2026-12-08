@@ -150,12 +150,6 @@ When a masked array or a table with masked columns is assigned to a
 schema-defined table, a warning is emitted and the masks are discarded.
 The underlying values, not the fill values, are retained.
 
-When a table is saved to FITS, column units are formatted using the FITS
-unit standard where possible. This can change their spelling (for example,
-``micron`` becomes ``um``). Units that cannot be represented in FITS format
-are written as strings without conversion. Saving does not change the
-units of the in-memory table.
-
 FITS-specific Schema Attributes
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
