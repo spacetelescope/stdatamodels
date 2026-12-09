@@ -1,10 +1,14 @@
 import asdf
+import astropy.units as u
 import numpy as np
 import pytest
 from asdf.exceptions import ValidationError
 from asdf.tags.core import NDArrayType
+from astropy.coordinates import Angle, EarthLocation, Latitude, Longitude, SkyCoord
 from astropy.modeling import models
-from astropy.table import Table
+from astropy.table import Column, NdarrayMixin, QTable, Table
+from astropy.time import Time, TimeDelta
+from astropy.utils.masked import Masked
 from numpy.testing import assert_array_equal
 
 from stdatamodels import DataModel
@@ -213,6 +217,138 @@ def test_table_assignment_reorders_and_casts_columns(as_table):
         assert_array_equal(model.table["extra"], [42])
 
     assert value.dtype.names == ("SCALAR", "VECTOR", "extra")
+
+
+@pytest.mark.parametrize("extension", ["asdf", "fits"])
+def test_qtable_assignment_converts_quantity_columns(tmp_path, extension):
+    schema = {
+        "type": "object",
+        "properties": {
+            "meta": {"type": "object", "properties": {}},
+            "table": {
+                "fits_hdu": "TABLE",
+                "allow_extra_columns": True,
+                "datatype": [{"name": "value", "datatype": "float32"}],
+            },
+        },
+    }
+    value = QTable({"VALUE": [1.0, 2.0] * u.m, "angle": Angle([3.0, 4.0], u.deg)})
+    path = tmp_path / f"table.{extension}"
+
+    with DataModel(schema=schema) as model:
+        with pytest.warns(UserWarning, match="converted to.*Table.*Column"):
+            model.table = value
+        assert type(model.table) is Table
+        assert type(model.table["value"]) is Column
+        assert type(model.table["angle"]) is Column
+        assert model.table["value"].unit == u.m
+        assert model.table["angle"].unit == u.deg
+        assert_array_equal(model.table["value"], [1.0, 2.0])
+        assert_array_equal(model.table["angle"], [3.0, 4.0])
+        model.save(path)
+
+    with DataModel(path, schema=schema) as model:
+        assert model.table["value"].unit == u.m
+        assert model.table["angle"].unit == u.deg
+        assert_array_equal(model.table["value"], [1.0, 2.0])
+        assert_array_equal(model.table["angle"], [3.0, 4.0])
+    assert isinstance(value["VALUE"], u.Quantity)
+    assert isinstance(value["angle"], Angle)
+
+
+@pytest.mark.parametrize("angle_type", [Angle, Longitude, Latitude])
+def test_qtable_assignment_accepts_angle_subclasses(angle_type):
+    schema = {
+        "type": "object",
+        "properties": {"table": {"datatype": [{"name": "value", "datatype": "float64"}]}},
+    }
+    value = QTable({"value": angle_type([1.0, 2.0], u.deg)})
+    with DataModel(schema=schema) as model:
+        with pytest.warns(UserWarning, match="converted to.*Table.*Column"):
+            model.table = value
+        assert model.table["value"].unit == u.deg
+        assert_array_equal(model.table["value"], [1.0, 2.0])
+
+
+def test_unitless_qtable_assignment_warns():
+    schema = {
+        "type": "object",
+        "properties": {"table": {"datatype": [{"name": "value", "datatype": "float64"}]}},
+    }
+    with DataModel(schema=schema) as model:
+        with pytest.warns(UserWarning, match="converted to.*Table.*Column"):
+            model.table = QTable({"value": [1.0, 2.0]})
+        assert_array_equal(model.table["value"], [1.0, 2.0])
+
+
+@pytest.mark.parametrize("as_extra", [False, True])
+@pytest.mark.parametrize("table_type", [Table, QTable])
+@pytest.mark.parametrize(
+    "column",
+    [
+        Time(["2020-01-01", "2020-01-02"]),
+        Time(np.ma.array(["2020-01-01", "2020-01-02"], mask=[False, True])),
+        TimeDelta([1.0, 2.0], format="sec"),
+        SkyCoord([1.0, 2.0] * u.deg, [3.0, 4.0] * u.deg),
+        EarthLocation.from_geodetic([1.0, 2.0] * u.deg, [3.0, 4.0] * u.deg),
+        NdarrayMixin(np.array([1.0, 2.0])),
+    ],
+    ids=["time", "masked-time", "timedelta", "skycoord", "earthlocation", "ndarraymixin"],
+)
+def test_table_assignment_rejects_unsupported_mixins(column, table_type, as_extra):
+    schema = {
+        "type": "object",
+        "properties": {
+            "table": {
+                "allow_extra_columns": as_extra,
+                "datatype": [{"name": "value", "datatype": "float64"}],
+            }
+        },
+    }
+    name = "extra" if as_extra else "value"
+    value = table_type({name: column})
+    if as_extra:
+        value["value"] = [10.0, 20.0]
+    with DataModel(schema=schema) as model:
+        model.table = Table({"value": [5.0, 6.0]})
+        with pytest.raises(TypeError, match=rf"Unsupported.*{name}"):
+            model.table = value
+        assert_array_equal(model.table["value"], [5.0, 6.0])
+
+
+def test_table_assignment_rejects_other_quantity_subclasses():
+    class CustomQuantity(u.Quantity):
+        pass
+
+    schema = {
+        "type": "object",
+        "properties": {"table": {"datatype": [{"name": "value", "datatype": "float64"}]}},
+    }
+    value = QTable({"value": ([1.0, 2.0] * u.m).view(CustomQuantity)})
+    with DataModel(schema=schema) as model:
+        with pytest.raises(TypeError, match="Unsupported.*value.*CustomQuantity"):
+            model.table = value
+
+
+@pytest.mark.parametrize("as_angle", [False, True])
+def test_qtable_assignment_discards_masked_quantity(as_angle):
+    schema = {
+        "type": "object",
+        "properties": {"table": {"datatype": [{"name": "value", "datatype": "float64"}]}},
+    }
+    quantity = Angle([1.0, 2.0], u.deg) if as_angle else [1.0, 2.0] * u.m
+    quantity = Masked(quantity, mask=[False, True])
+    value = QTable({"value": quantity})
+    with DataModel(schema=schema) as model:
+        with pytest.warns(UserWarning) as caught:
+            model.table = value
+        messages = [str(warning.message) for warning in caught]
+        assert any("converted to" in message for message in messages)
+        assert any("masks will be discarded" in message for message in messages)
+        assert_array_equal(model.table["value"], [1.0, 2.0])
+        assert model.table["value"].unit == (u.deg if as_angle else u.m)
+        assert not np.ma.isMaskedArray(model.table["value"])
+    assert_array_equal(value["value"].mask, [False, True])
 
 
 def test_table_assignment_rejects_missing_or_extra_columns():

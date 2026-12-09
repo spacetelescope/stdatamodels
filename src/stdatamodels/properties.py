@@ -7,8 +7,11 @@ from collections.abc import Mapping
 import astropy.units as u
 import numpy as np
 from asdf.tags.core import ndarray
+from astropy.coordinates import Angle, Latitude, Longitude
 from astropy.io import fits
-from astropy.table import Column, Table
+from astropy.table import Column, QTable, Table
+from astropy.table.column import BaseColumn
+from astropy.utils.masked import Masked
 
 from . import schema as mschema
 from . import util, validate
@@ -63,6 +66,8 @@ def _as_table(val, schema):
 
     Columns are matched and coerced to the schema even when val is already a Table.
     Column units on FITS records are preserved when present.
+    QTable, Quantity, and angle columns are converted with a warning.
+    Other mixin columns are unsupported.
     Masks are discarded with a warning; the underlying values are retained.
 
     Parameters
@@ -81,6 +86,25 @@ def _as_table(val, schema):
     schema_datatypes = schema["datatype"]
 
     fits_columns = None
+    if isinstance(val, Table):
+        converted = isinstance(val, QTable)
+        for column in val.itercols():
+            if isinstance(column, BaseColumn):
+                continue
+            unmasked = column.unmasked if isinstance(column, Masked) else column
+            if type(unmasked) not in (u.Quantity, Angle, Longitude, Latitude):
+                raise TypeError(
+                    f"Unsupported table mixin column {column.info.name!r} "
+                    f"of type {type(column).__name__}"
+                )
+            converted = True
+        if converted:
+            warnings.warn(
+                "QTable and quantity or angle columns are converted to ordinary Table "
+                "and Column objects; specialized behavior is not preserved.",
+                category=UserWarning,
+                stacklevel=2,
+            )
     if isinstance(val, fits.FITS_rec):
         warnings.warn(
             "Attempting to coerce FITS_rec to astropy Table. FITS_rec is not intended "
