@@ -341,7 +341,10 @@ def _make_table_hdu(hdulist, hdu_name, index, table):
         existing = get_hdu(hdulist, hdu_name, index=index)
         for key, val, comment in existing.header.cards:
             if not is_builtin_fits_keyword(key):
-                hdu.header.append((key, val, comment), end=True)
+                if not key.strip() or key == "COMMENT":
+                    hdu.header.append((key, val, comment), end=True)
+                else:
+                    hdu.header[key] = (val, comment)
         hdulist.remove(existing)
     except AttributeError:
         pass
