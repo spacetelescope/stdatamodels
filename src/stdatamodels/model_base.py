@@ -643,7 +643,19 @@ class DataModel(properties.ObjectNode):
         # instead open an empty tree, then assign to the hidden '_tree'
         # This can be updated when asdf 4.0 is the minimum version.
         asdffile = AsdfFile()
-        asdffile._tree = self._instance
+
+        # FITS_rec should only exist here in the following scenario:
+        # a FITS file is created where the table is defined in the schema,
+        # which puts a link to the FITS table HDU into the embedded ASDF of the fits file.
+        # then it's loaded with a schema that does NOT define that table, and finally we call
+        # to_asdf. In this case we preserve the old behavior of shoving it into an array.
+        def normalize_fits_record(node):
+            if isinstance(node, fits.FITS_rec):
+                return fits_support._fits_rec_to_array(node)
+            return node
+
+        asdffile._tree = asdf.treeutil.walk_and_modify(self._instance, normalize_fits_record)
+
         asdffile.write_to(init, *args, **kwargs)
 
     def to_fits(self, init, *args, **kwargs):
