@@ -75,6 +75,7 @@ def test_to_flat_dict():
 
 
 def test_to_flat_dict_table():
+    """Table data is included by default and excluded when arrays are omitted."""
     with TableModel((1,)) as model:
         model.meta.origin = "FOO"
         model.table["int16_column"][:] = 42
@@ -105,6 +106,7 @@ def test_to_flat_dict_ndarraytype(tmp_path):
 
 
 def test_unnamed_structured_array_assignment():
+    """Unnamed structured-array fields match by name and reject extra columns."""
     schema = {
         "type": "object",
         "properties": {"array": {"datatype": ["int16", "float32"], "allow_extra_columns": True}},
@@ -189,6 +191,7 @@ def test_table_array_shape_ndim(filename, tmp_path):
 
 @pytest.mark.parametrize("as_table", [False, True])
 def test_table_assignment_reorders_and_casts_columns(as_table):
+    """Table and array inputs are reordered and cast without modifying the input."""
     schema = {
         "type": "object",
         "properties": {
@@ -220,7 +223,9 @@ def test_table_assignment_reorders_and_casts_columns(as_table):
 
 
 @pytest.mark.parametrize("extension", ["asdf", "fits"])
-def test_qtable_assignment_converts_quantity_columns(tmp_path, extension):
+@pytest.mark.parametrize("angle_type", [Angle, Longitude, Latitude])
+def test_qtable_assignment_converts_quantity_columns(tmp_path, extension, angle_type):
+    """QTable quantities and angles convert with a warning and retain units on round-trip."""
     schema = {
         "type": "object",
         "properties": {
@@ -228,49 +233,48 @@ def test_qtable_assignment_converts_quantity_columns(tmp_path, extension):
             "table": {
                 "fits_hdu": "TABLE",
                 "allow_extra_columns": True,
-                "datatype": [{"name": "value", "datatype": "float32"}],
+                "datatype": [
+                    {"name": "value", "datatype": "float32"},
+                    {"name": "required_angle", "datatype": "float64"},
+                ],
             },
         },
     }
-    value = QTable({"VALUE": [1.0, 2.0] * u.m, "angle": Angle([3.0, 4.0], u.deg)})
+    value = QTable(
+        {
+            "VALUE": [1.0, 2.0] * u.m,
+            "required_angle": angle_type([1.0, 2.0], u.deg),
+            "angle": angle_type([3.0, 4.0], u.deg),
+        }
+    )
     path = tmp_path / f"table.{extension}"
+    expected_columns = (
+        ("value", u.m, [1.0, 2.0]),
+        ("required_angle", u.deg, [1.0, 2.0]),
+        ("angle", u.deg, [3.0, 4.0]),
+    )
 
     with DataModel(schema=schema) as model:
         with pytest.warns(UserWarning, match="converted to.*Table.*Column"):
             model.table = value
         assert type(model.table) is Table
-        assert type(model.table["value"]) is Column
-        assert type(model.table["angle"]) is Column
-        assert model.table["value"].unit == u.m
-        assert model.table["angle"].unit == u.deg
-        assert_array_equal(model.table["value"], [1.0, 2.0])
-        assert_array_equal(model.table["angle"], [3.0, 4.0])
+        for name, unit, expected in expected_columns:
+            assert type(model.table[name]) is Column
+            assert model.table[name].unit == unit
+            assert_array_equal(model.table[name], expected)
         model.save(path)
 
     with DataModel(path, schema=schema) as model:
-        assert model.table["value"].unit == u.m
-        assert model.table["angle"].unit == u.deg
-        assert_array_equal(model.table["value"], [1.0, 2.0])
-        assert_array_equal(model.table["angle"], [3.0, 4.0])
+        for name, unit, expected in expected_columns:
+            assert model.table[name].unit == unit
+            assert_array_equal(model.table[name], expected)
     assert isinstance(value["VALUE"], u.Quantity)
-    assert isinstance(value["angle"], Angle)
-
-
-@pytest.mark.parametrize("angle_type", [Angle, Longitude, Latitude])
-def test_qtable_assignment_accepts_angle_subclasses(angle_type):
-    schema = {
-        "type": "object",
-        "properties": {"table": {"datatype": [{"name": "value", "datatype": "float64"}]}},
-    }
-    value = QTable({"value": angle_type([1.0, 2.0], u.deg)})
-    with DataModel(schema=schema) as model:
-        with pytest.warns(UserWarning, match="converted to.*Table.*Column"):
-            model.table = value
-        assert model.table["value"].unit == u.deg
-        assert_array_equal(model.table["value"], [1.0, 2.0])
+    assert isinstance(value["required_angle"], angle_type)
+    assert isinstance(value["angle"], angle_type)
 
 
 def test_unitless_qtable_assignment_warns():
+    """Even a unitless QTable emits a conversion warning on assignment."""
     schema = {
         "type": "object",
         "properties": {"table": {"datatype": [{"name": "value", "datatype": "float64"}]}},
@@ -296,6 +300,7 @@ def test_unitless_qtable_assignment_warns():
     ids=["time", "masked-time", "timedelta", "skycoord", "earthlocation", "ndarraymixin"],
 )
 def test_table_assignment_rejects_unsupported_mixins(column, table_type, as_extra):
+    """Unsupported required or extra mixins are rejected without replacing the table."""
     schema = {
         "type": "object",
         "properties": {
@@ -317,6 +322,8 @@ def test_table_assignment_rejects_unsupported_mixins(column, table_type, as_extr
 
 
 def test_table_assignment_rejects_other_quantity_subclasses():
+    """Custom Quantity subclasses are rejected instead of silently converted."""
+
     class CustomQuantity(u.Quantity):
         pass
 
@@ -332,6 +339,7 @@ def test_table_assignment_rejects_other_quantity_subclasses():
 
 @pytest.mark.parametrize("as_angle", [False, True])
 def test_qtable_assignment_discards_masked_quantity(as_angle):
+    """Masked quantities and angles warn about conversion and discarded masks."""
     schema = {
         "type": "object",
         "properties": {"table": {"datatype": [{"name": "value", "datatype": "float64"}]}},
@@ -352,6 +360,7 @@ def test_qtable_assignment_discards_masked_quantity(as_angle):
 
 
 def test_table_assignment_rejects_missing_or_extra_columns():
+    """Table assignment rejects missing and disallowed extra columns."""
     schema = {
         "type": "object",
         "properties": {"table": {"datatype": [{"name": "required", "datatype": "int32"}]}},
@@ -366,6 +375,7 @@ def test_table_assignment_rejects_missing_or_extra_columns():
 @pytest.mark.parametrize("input_type", ["array", "table", "list"])
 @pytest.mark.parametrize(("keyword", "limit"), [("ndim", 2), ("max_ndim", 0)])
 def test_table_assignment_rejects_invalid_table_dimensions(input_type, keyword, limit):
+    """Array, Table, and list assignments enforce table-level dimensionality."""
     schema = {
         "type": "object",
         "properties": {
@@ -385,6 +395,7 @@ def test_table_assignment_rejects_invalid_table_dimensions(input_type, keyword, 
 
 @pytest.mark.parametrize("rows", [0, 1])
 def test_table_assignment_accepts_valid_table_dimensions(rows):
+    """Empty and populated tables satisfy one-dimensional schema constraints."""
     schema = {
         "type": "object",
         "properties": {
@@ -402,6 +413,7 @@ def test_table_assignment_accepts_valid_table_dimensions(rows):
 
 
 def test_table_assignment_with_unnamed_and_shaped_fields():
+    """Named shaped and unnamed fields are cast and padded to the schema."""
     schema = {
         "type": "object",
         "properties": {
@@ -426,6 +438,7 @@ def test_table_assignment_with_unnamed_and_shaped_fields():
 @pytest.mark.parametrize("input_type", ["numpy", "table"])
 @pytest.mark.parametrize("extension", ["asdf", "fits"])
 def test_table_assignment_discards_masks(tmp_path, input_type, extension):
+    """Masked inputs warn and retain underlying values across FITS and ASDF saves."""
     schema = {
         "$schema": "http://stsci.edu/schemas/asdf/asdf-schema-1.1.0",
         "type": "object",
@@ -468,6 +481,7 @@ def test_table_assignment_discards_masks(tmp_path, input_type, extension):
 
 @pytest.mark.parametrize("rows", [[], [(1, [1.0, 2.0]), (2, [3.0, 4.0])]])
 def test_table_assignment_from_list(rows):
+    """Empty and populated row lists use schema types and reject oversized fields."""
     schema = {
         "type": "object",
         "properties": {

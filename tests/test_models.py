@@ -503,6 +503,7 @@ def test_update_from_dict(tmp_path):
 
 
 def test_update_from_dict_skips_tables():
+    """Dictionary updates leave tables untouched while updating metadata."""
     with TableModel((1,)) as source, TableModel((1,)) as target:
         source.table["int16_column"][:] = 42
         target.table["int16_column"][:] = 1
