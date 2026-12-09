@@ -31,24 +31,25 @@ def _cast(val, schema):
             val = val._make_array()
 
         if _is_struct_array_schema(schema):
-            return _as_table(val, schema)
+            val = _as_table(val, schema)
+        else:
+            dtype = ndarray.asdf_datatype_to_numpy_dtype(schema["datatype"])
+            val = util.gentle_asarray(val, dtype)
 
-        dtype = ndarray.asdf_datatype_to_numpy_dtype(schema["datatype"])
-        val = util.gentle_asarray(val, dtype)
-
-    if "ndim" in schema and len(val.shape) != schema["ndim"]:
-        raise ValueError(
-            "Array has wrong number of dimensions.  Expected {}, got {}".format(
-                schema["ndim"], len(val.shape)
+    if "ndim" in schema or "max_ndim" in schema:
+        ndim = 1 if isinstance(val, Table) else len(val.shape)
+        if "ndim" in schema and ndim != schema["ndim"]:
+            raise ValueError(
+                "Array has wrong number of dimensions.  Expected {}, got {}".format(
+                    schema["ndim"], ndim
+                )
             )
-        )
-
-    if "max_ndim" in schema and len(val.shape) > schema["max_ndim"]:
-        raise ValueError(
-            "Array has wrong number of dimensions.  Expected <= {}, got {}".format(
-                schema["max_ndim"], len(val.shape)
+        if "max_ndim" in schema and ndim > schema["max_ndim"]:
+            raise ValueError(
+                "Array has wrong number of dimensions.  Expected <= {}, got {}".format(
+                    schema["max_ndim"], ndim
+                )
             )
-        )
 
     if isinstance(val, np.generic) and np.isscalar(val):
         val = val.item()

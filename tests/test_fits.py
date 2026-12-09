@@ -3,6 +3,7 @@ import re
 import asdf.schema
 import numpy as np
 import pytest
+from asdf.exceptions import ValidationError
 from astropy.io import fits
 from astropy.table import Table
 from numpy.testing import assert_allclose, assert_array_equal
@@ -457,6 +458,55 @@ def test_replace_table(tmp_path):
         assert records_equal(x, np.asarray(hdulist[1].data))
         assert hdulist[1].data.dtype[1].str == ">f8"
         assert hdulist[1].header["TFORM2"] == "D"
+
+
+@pytest.mark.parametrize("initialization", ["dict", "instance"])
+@pytest.mark.parametrize(
+    ("keyword", "limit", "message"),
+    [("ndim", 2, "Expected 2, got 1"), ("max_ndim", 0, "Expected max of 0, got 1")],
+)
+def test_table_fits_save_rejects_invalid_table_dimensions(
+    tmp_path, initialization, keyword, limit, message
+):
+    schema = {
+        "type": "object",
+        "properties": {
+            "meta": {"type": "object", "properties": {}},
+            "table": {
+                "fits_hdu": "TABLE",
+                "datatype": [{"name": "vector", "datatype": "float32", "shape": [2]}],
+                keyword: limit,
+            },
+        },
+    }
+    table = Table({"vector": np.array([[1.0, 2.0]], dtype="f4")})
+    initial = {"meta": {}, "table": table} if initialization == "dict" else None
+    with DataModel(initial, schema=schema, validate_arrays=False) as model:
+        if initialization == "instance":
+            model.instance["table"] = table
+        with pytest.raises(ValidationError, match=message):
+            model.save(tmp_path / "invalid.fits")
+
+
+def test_table_fits_save_accepts_valid_table_dimensions(tmp_path):
+    schema = {
+        "type": "object",
+        "properties": {
+            "meta": {"type": "object", "properties": {}},
+            "table": {
+                "fits_hdu": "TABLE",
+                "datatype": [{"name": "vector", "datatype": "float32", "shape": [2]}],
+                "ndim": 1,
+                "max_ndim": 1,
+            },
+        },
+    }
+    table = Table({"vector": np.array([[1.0, 2.0]], dtype="f4")})
+    path = tmp_path / "valid.fits"
+    with DataModel({"meta": {}, "table": table}, schema=schema, validate_arrays=False) as model:
+        model.save(path)
+    with fits.open(path) as hdulist:
+        assert_array_equal(hdulist["TABLE"].data["vector"], [[1.0, 2.0]])
 
 
 @pytest.mark.parametrize("ext", ["fits", "asdf"])

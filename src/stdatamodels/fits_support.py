@@ -364,6 +364,16 @@ def _fits_array_writer(fits_context, validator, _, instance, schema, fits_hdu_ca
     instance_id = id(instance)
 
     if isinstance(instance, Table):
+        if "ndim" in schema and schema["ndim"] != 1:
+            yield ValidationError(
+                f"Wrong number of dimensions: Expected {schema['ndim']}, got 1",
+                instance=repr(instance),
+            )
+        if "max_ndim" in schema and schema["max_ndim"] < 1:
+            yield ValidationError(
+                f"Wrong number of dimensions: Expected max of {schema['max_ndim']}, got 1",
+                instance=repr(instance),
+            )
         # Validate against schema datatype
         if "datatype" in schema:
             yield from validate._validate_datatype(validator, schema["datatype"], instance, schema)

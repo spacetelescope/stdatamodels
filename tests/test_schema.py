@@ -227,6 +227,44 @@ def test_table_assignment_rejects_missing_or_extra_columns():
             model.table = Table({"required": [1], "extra": [2]})
 
 
+@pytest.mark.parametrize("input_type", ["array", "table", "list"])
+@pytest.mark.parametrize(("keyword", "limit"), [("ndim", 2), ("max_ndim", 0)])
+def test_table_assignment_rejects_invalid_table_dimensions(input_type, keyword, limit):
+    schema = {
+        "type": "object",
+        "properties": {
+            "table": {
+                "datatype": [{"name": "vector", "datatype": "float32", "shape": [2]}],
+                keyword: limit,
+            }
+        },
+    }
+    data = np.array([([1.0, 2.0],)], dtype=[("vector", "f4", (2,))])
+    value = {"array": data, "table": Table(data), "list": [([1.0, 2.0],)]}[input_type]
+    with DataModel(schema=schema, validate_arrays=False) as model:
+        with pytest.raises(ValueError, match="Array has wrong number of dimensions"):
+            model.table = value
+        assert model.table is None
+
+
+@pytest.mark.parametrize("rows", [0, 1])
+def test_table_assignment_accepts_valid_table_dimensions(rows):
+    schema = {
+        "type": "object",
+        "properties": {
+            "table": {
+                "datatype": [{"name": "vector", "datatype": "float32", "shape": [2]}],
+                "ndim": 1,
+                "max_ndim": 1,
+            }
+        },
+    }
+    with DataModel(schema=schema, validate_arrays=False) as model:
+        data = np.array([[1.0, 2.0]], dtype="f4")[:rows]
+        model.table = Table({"vector": data})
+        assert_array_equal(model.table["vector"], data)
+
+
 def test_table_assignment_with_unnamed_and_shaped_fields():
     schema = {
         "type": "object",
