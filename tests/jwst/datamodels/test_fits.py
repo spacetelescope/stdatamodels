@@ -91,46 +91,36 @@ def test_resave_duplication_bug(tmp_path):
         assert ff1["ASDF"].size == ff2["ASDF"].size
 
 
-@pytest.mark.parametrize("unit", ["um", "micron", "m / s", "DN / s"])
+@pytest.mark.parametrize("unit", ["um", "micron", "m / s", "DN / s", "pixels"])
 def test_units_roundtrip(tmp_path, unit):
-    m = SpecModel()
-    m.spec_table = m.get_default("spec_table")
-    m.spec_table.columns["WAVELENGTH"].unit = unit
-    assert m.spec_table.columns["WAVELENGTH"].unit.to_string() == unit
-
-    fn = tmp_path / "test1.fits"
-    m.save(fn)
-    assert m.spec_table.columns["WAVELENGTH"].unit.to_string() == unit
-
-    with fits.open(fn) as hdulist:
-        assert hdulist["EXTRACT1D"].header["TUNIT1"] == unit
-
-    m = datamodels.open(fn)
-    assert isinstance(m.spec_table.columns["WAVELENGTH"].unit, u.UnitBase)
-    assert m.spec_table.columns["WAVELENGTH"].unit.to_string() == unit
-
-
-def test_unrecognized_fits_unit_roundtrip(tmp_path):
+    """Recognized and unrecognized units survive FITS loading and resaving."""
     original = tmp_path / "original.fits"
     resaved = tmp_path / "resaved.fits"
-
+    assigned_unit = "um" if unit == "pixels" else unit
     with SpecModel() as model:
         model.spec_table = model.get_default("spec_table")
+        model.spec_table.columns["WAVELENGTH"].unit = assigned_unit
+        assert model.spec_table.columns["WAVELENGTH"].unit.to_string() == assigned_unit
         model.save(original)
+        assert model.spec_table.columns["WAVELENGTH"].unit.to_string() == assigned_unit
 
     with fits.open(original, mode="update") as hdulist:
-        hdulist["EXTRACT1D"].header["TUNIT1"] = "pixels"
+        if unit == "pixels":
+            hdulist["EXTRACT1D"].header["TUNIT1"] = unit
+        assert hdulist["EXTRACT1D"].header["TUNIT1"] == unit
 
     with datamodels.open(original) as model:
-        unit = model.spec_table.columns["WAVELENGTH"].unit
-        assert isinstance(unit, u.UnrecognizedUnit)
-        assert str(unit) == "pixels"
+        loaded_unit = model.spec_table.columns["WAVELENGTH"].unit
+        assert isinstance(loaded_unit, u.UnitBase)
+        if unit == "pixels":
+            assert isinstance(loaded_unit, u.UnrecognizedUnit)
+        assert str(loaded_unit) == unit
         model.save(resaved)
 
     with fits.open(resaved) as hdulist:
-        assert hdulist["EXTRACT1D"].header["TUNIT1"] == "pixels"
+        assert hdulist["EXTRACT1D"].header["TUNIT1"] == unit
     with datamodels.open(resaved) as model:
-        assert str(model.spec_table.columns["WAVELENGTH"].unit) == "pixels"
+        assert str(model.spec_table.columns["WAVELENGTH"].unit) == unit
 
 
 def test_flatmodel_dqdef_roundtrip(tmp_path):

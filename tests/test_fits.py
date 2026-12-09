@@ -174,6 +174,7 @@ def test_assign_fits_rec_with_unsigned_column(tmp_path, extension, unit, assigne
 
 
 def test_assign_fits_rec_units_with_reordered_and_extra_columns(tmp_path):
+    """FITS record units follow their columns through reordering and casting."""
     schema = {
         "type": "object",
         "properties": {
@@ -207,6 +208,7 @@ def test_assign_fits_rec_units_with_reordered_and_extra_columns(tmp_path):
 
 
 def test_assign_fits_rec_without_column_definitions():
+    """A FITS record without column definitions can be assigned without units."""
     schema = {
         "type": "object",
         "properties": {"table": {"datatype": [{"name": "value", "datatype": "int32"}]}},
@@ -468,6 +470,7 @@ def test_replace_table(tmp_path):
 def test_table_fits_save_rejects_invalid_table_dimensions(
     tmp_path, initialization, keyword, limit, message
 ):
+    """FITS saving rejects invalid table dimensions when assignment is bypassed."""
     schema = {
         "type": "object",
         "properties": {
@@ -486,27 +489,6 @@ def test_table_fits_save_rejects_invalid_table_dimensions(
             model.instance["table"] = table
         with pytest.raises(ValidationError, match=message):
             model.save(tmp_path / "invalid.fits")
-
-
-def test_table_fits_save_accepts_valid_table_dimensions(tmp_path):
-    schema = {
-        "type": "object",
-        "properties": {
-            "meta": {"type": "object", "properties": {}},
-            "table": {
-                "fits_hdu": "TABLE",
-                "datatype": [{"name": "vector", "datatype": "float32", "shape": [2]}],
-                "ndim": 1,
-                "max_ndim": 1,
-            },
-        },
-    }
-    table = Table({"vector": np.array([[1.0, 2.0]], dtype="f4")})
-    path = tmp_path / "valid.fits"
-    with DataModel({"meta": {}, "table": table}, schema=schema, validate_arrays=False) as model:
-        model.save(path)
-    with fits.open(path) as hdulist:
-        assert_array_equal(hdulist["TABLE"].data["vector"], [[1.0, 2.0]])
 
 
 @pytest.mark.parametrize("ext", ["fits", "asdf"])
@@ -736,8 +718,9 @@ def test_resave_duplication_bug(tmp_path):
         assert ff1["ASDF"].size == ff2["ASDF"].size
 
 
-@pytest.mark.parametrize("dimension", [None, "ndim", "max_ndim"])
+@pytest.mark.parametrize("dimension", [None, "ndim", "max_ndim", "both"])
 def test_table_linking(tmp_path, dimension):
+    """Table HDUs remain linked with and without valid dimension constraints."""
     file_path = tmp_path / "test.fits"
 
     schema = {
@@ -752,40 +735,47 @@ def test_table_linking(tmp_path, dimension):
                 "datatype": [
                     {"name": "A_COL", "datatype": "uint8"},
                     {"name": "B_COL", "datatype": "uint8"},
+                    {"name": "vector", "datatype": "float32", "shape": [2]},
                 ],
             },
         },
     }
-    if dimension is not None:
+    if dimension == "both":
+        schema["properties"]["test_table"].update(ndim=1, max_ndim=1)
+    elif dimension is not None:
         schema["properties"]["test_table"][dimension] = 1
 
     with DataModel(schema=schema) as dm:
-        test_array = np.array([(1, 2), (3, 4)], dtype=[("A_COL", "i1"), ("B_COL", "i1")])
-
-        # assigning to the model will convert the array to an astropy Table
+        test_array = np.array(
+            [(1, 2, [1.0, 2.0]), (3, 4, [3.0, 4.0])],
+            dtype=[("A_COL", "i1"), ("B_COL", "i1"), ("vector", "f4", (2,))],
+        )
         dm.test_table = test_array
         assert isinstance(dm.test_table, Table)
-
-        # save the model (with the table)
         dm.save(file_path)
+        paths = [file_path]
+        if dimension == "both":
+            path_from_dict = tmp_path / "from_dict.fits"
+            with DataModel(
+                {"meta": {}, "test_table": dm.test_table}, schema=schema, validate_arrays=False
+            ) as model:
+                model.save(path_from_dict)
+            paths.append(path_from_dict)
 
-    # open the model and confirm that the table was linked to an hdu
-    with fits.open(file_path) as ff:
-        assert len([hdu for hdu in ff if hdu.name == "TESTTABL"]) == 1
-        assert_array_equal(ff["TESTTABL"].data["A_COL"], [1, 3])
-        assert_array_equal(ff["TESTTABL"].data["B_COL"], [2, 4])
-        # read the bytes for the embedded ASDF content
-        asdf_bytes = ff["ASDF"].data.tobytes()
-
-        # get only the bytes for the tree (not blocks) by splitting
-        # on the yaml end document marker '...'
-        # on the first block magic sequence
-        tree_string = asdf_bytes.split(b"...")[0].decode("ascii")
-        unlinked_arrays = re.findall(r"source:\s+[^f]", tree_string)
-        assert not len(unlinked_arrays), unlinked_arrays
+    for path in paths:
+        with fits.open(path) as ff:
+            assert len([hdu for hdu in ff if hdu.name == "TESTTABL"]) == 1
+            assert_array_equal(ff["TESTTABL"].data["A_COL"], [1, 3])
+            assert_array_equal(ff["TESTTABL"].data["B_COL"], [2, 4])
+            assert_array_equal(ff["TESTTABL"].data["vector"], [[1.0, 2.0], [3.0, 4.0]])
+            asdf_bytes = ff["ASDF"].data.tobytes()
+            tree_string = asdf_bytes.split(b"...")[0].decode("ascii")
+            unlinked_arrays = re.findall(r"source:\s+[^f]", tree_string)
+            assert not len(unlinked_arrays), unlinked_arrays
 
 
 def test_table_for_non_schema_data(tmp_path):
+    """A structured array absent from the schema can be saved to FITS."""
     # make a file where some non-schema data is in the tree (not in the schema).
     # This simulates an old file where this condition might occur (perhaps after a schema
     # update).
@@ -801,6 +791,7 @@ def test_table_for_non_schema_data(tmp_path):
 
 
 def test_legacy_fits_linked_table_roundtrip(tmp_path):
+    """Legacy linked tables preserve unsigned values in the tree and extra_fits."""
     original = tmp_path / "original.fits"
     resaved = tmp_path / "resaved.fits"
     values = np.array([0, 1, 2**15, 2**16 - 1], dtype=np.uint16)

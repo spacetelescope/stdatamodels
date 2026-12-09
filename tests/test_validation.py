@@ -409,6 +409,7 @@ def test_ndarray_datatype_validation(tmp_path):
 
 
 def test_table_array_validation():
+    """Strict array validation accepts a nested table without changing it or its units."""
     schema = {
         "type": "object",
         "properties": {
@@ -456,6 +457,7 @@ def test_table_array_validation():
     ],
 )
 def test_table_array_validation_rejects_invalid_data(table_schema, match):
+    """Array validation rejects invalid table datatypes and dimensions without mutation."""
     schema = {
         "type": "object",
         "properties": {"group": {"type": "object", "properties": {"table": table_schema}}},
