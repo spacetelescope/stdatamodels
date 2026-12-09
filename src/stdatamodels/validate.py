@@ -95,10 +95,8 @@ def _validate_datatype(validator, schema_datatype, instance, schema):
             instance_datatype, _ = ndarray.numpy_dtype_to_asdf_datatype(array.dtype)
         else:
             yield ValidationError("Not an array")
-    elif isinstance(instance, (np.ndarray, ndarray.NDArrayType)):
+    elif isinstance(instance, (np.ndarray, ndarray.NDArrayType, Table)):
         instance_datatype, _ = ndarray.numpy_dtype_to_asdf_datatype(instance.dtype)
-    elif isinstance(instance, Table):
-        instance_datatype, _ = ndarray.numpy_dtype_to_asdf_datatype(instance.as_array().dtype)
     else:
         yield ValidationError("Not an array")
 
