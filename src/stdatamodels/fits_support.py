@@ -605,8 +605,8 @@ def _normalize_arrays(tree):
             # this conditional can be hit when model type coercion makes it so a table
             # in the ASDF tree is no longer in the schema and takes a separate load path
             node = _fits_rec_to_array(node)
-        if isinstance(node, np.ndarray):
-            return np.ascontiguousarray(node)
+        if isinstance(node, np.ndarray) and not node.flags.c_contiguous:
+            node = node.copy()
         return node
 
     return treeutil.walk_and_modify(tree, normalize_array)
