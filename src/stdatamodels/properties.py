@@ -19,10 +19,6 @@ from . import util, validate
 __all__ = ["ListNode", "ObjectNode"]
 
 
-def _is_struct_array_schema(schema):
-    return isinstance(schema["datatype"], list) and any("name" in t for t in schema["datatype"])
-
-
 def _cast(val, schema):
     val = _unmake_node(val)
     if val is None:
@@ -33,10 +29,10 @@ def _cast(val, schema):
         if isinstance(val, ndarray.NDArrayType):
             val = val._make_array()
 
-        if _is_struct_array_schema(schema):
+        dtype = ndarray.asdf_datatype_to_numpy_dtype(schema["datatype"])
+        if dtype.names is not None:
             val = _as_table(val, schema)
         else:
-            dtype = ndarray.asdf_datatype_to_numpy_dtype(schema["datatype"])
             val = util.gentle_asarray(val, dtype)
 
     if "ndim" in schema or "max_ndim" in schema:
@@ -264,6 +260,8 @@ def _make_default_array(attr, schema, ctx):
         # so we need to convert to shape
         if isinstance(dtype, list):
             for dt in dtype:
+                if not isinstance(dt, Mapping):
+                    continue
                 ndim = dt.get("ndim", dt.get("max_ndim"))
                 if ndim is not None and "shape" not in dt:
                     dt["shape"] = tuple([0] * ndim)

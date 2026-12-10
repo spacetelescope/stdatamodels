@@ -105,22 +105,115 @@ def test_to_flat_dict_ndarraytype(tmp_path):
         assert "data" not in d
 
 
-def test_unnamed_structured_array_assignment():
-    """Unnamed structured-array fields match by name and reject extra columns."""
+@pytest.mark.parametrize(
+    "datatype",
+    [
+        ["int16", "float32"],
+        [{"datatype": "int16"}, {"datatype": "float32"}],
+    ],
+)
+@pytest.mark.parametrize("as_table", [False, True])
+@pytest.mark.parametrize("allow_extra", [False, True])
+def test_unnamed_structured_array_assignment(datatype, as_table, allow_extra):
+    """Unnamed fields become Table columns and enforce extra-column rules."""
     schema = {
         "type": "object",
-        "properties": {"array": {"datatype": ["int16", "float32"], "allow_extra_columns": True}},
+        "properties": {"array": {"datatype": datatype, "allow_extra_columns": allow_extra}},
     }
-    value = np.array([(1.5, 7)], dtype=[("F1", "f8"), ("F0", "i4")])
-    extra = np.zeros(1, dtype=[("f0", "i2"), ("f1", "f4"), ("extra", "i4")])
-
+    array = np.array([(1.5, 7, 42)], dtype=[("F1", "f8"), ("F0", "i4"), ("extra", "i4")])
+    value = Table(array) if as_table else array
     with DataModel(schema=schema) as model:
+        if not allow_extra:
+            with pytest.raises(ValueError, match="Column names don't match schema"):
+                model.array = value
+            assert model.array is None
+            return
         model.array = value
-        assert model.array.dtype.names == ("f0", "f1")
+        assert isinstance(model.array, Table)
+        assert model.array.colnames == ["f0", "f1", "extra"]
         assert_array_equal(model.array["f0"], [7])
         assert_array_equal(model.array["f1"], [1.5])
-        with pytest.raises(ValueError, match="Column names don't match schema"):
-            model.array = extra
+        assert_array_equal(model.array["extra"], [42])
+    assert value.dtype.names == ("F1", "F0", "extra")
+
+
+@pytest.mark.parametrize("rows", [[], [(7, 1.5)]])
+def test_unnamed_structured_array_from_rows(rows):
+    """Empty and populated row lists use generated column names and schema types."""
+    schema = {"type": "object", "properties": {"table": {"datatype": ["int16", "float32"]}}}
+    with DataModel(schema=schema) as model:
+        model.table = rows
+        assert isinstance(model.table, Table)
+        assert model.table.colnames == ["f0", "f1"]
+        assert len(model.table) == len(rows)
+        if rows:
+            assert_array_equal(model.table["f0"], [7])
+            assert_array_equal(model.table["f1"], [1.5])
+
+
+@pytest.mark.parametrize("extension", ["asdf", "fits"])
+@pytest.mark.parametrize("validate_arrays", [False, True])
+def test_unnamed_structured_table_roundtrip(tmp_path, extension, validate_arrays):
+    """Generated names, extra columns, and units survive FITS and ASDF round-trips."""
+    schema = {
+        "type": "object",
+        "properties": {
+            "meta": {"type": "object", "properties": {}},
+            "table": {
+                "fits_hdu": "TABLE",
+                "datatype": ["uint16", "float32"],
+                "allow_extra_columns": True,
+            },
+        },
+    }
+    values = np.array([0, 2**15, 2**16 - 1], dtype="u2")
+    value = Table({"f0": values, "f1": np.array([1.5, 2.5, 3.5], dtype="f4"), "extra": [3, 4, 5]})
+    value["f1"].unit = u.m
+    path = tmp_path / f"table.{extension}"
+    with DataModel(schema=schema, validate_arrays=validate_arrays, strict_validation=True) as model:
+        model.table = value
+        model.save(path)
+    with DataModel(
+        path, schema=schema, validate_arrays=validate_arrays, strict_validation=True
+    ) as model:
+        assert isinstance(model.table, Table)
+        assert model.table.colnames == ["f0", "f1", "extra"]
+        assert model.table["f1"].unit == u.m
+        assert_array_equal(model.table["f0"], values)
+        assert_array_equal(model.table["f1"], [1.5, 2.5, 3.5])
+        assert_array_equal(model.table["extra"], [3, 4, 5])
+
+
+@pytest.mark.parametrize(
+    "datatype",
+    [
+        ["int16", "float32"],
+        [{"datatype": "int16"}, {"datatype": "float32"}],
+    ],
+)
+def test_unnamed_structured_table_default(datatype):
+    """Default tables support unnamed string and mapping field descriptions."""
+    schema = {"type": "object", "properties": {"table": {"datatype": datatype}}}
+    with DataModel(schema=schema) as model:
+        default = model.get_default("table")
+        assert isinstance(default, Table)
+        assert default.colnames == ["f0", "f1"]
+        assert len(default) == 0
+        assert default.dtype == model.get_dtype("table")
+        model.table = default
+        assert isinstance(model.table, Table)
+
+
+def test_fixed_length_string_array_assignment():
+    """A fixed-length string datatype remains an ordinary array."""
+    schema = {"type": "object", "properties": {"array": {"datatype": ["ascii", 4]}}}
+    with DataModel(schema=schema) as model:
+        default = model.get_default("array")
+        assert isinstance(default, np.ndarray)
+        assert default.dtype == np.dtype("S4")
+        model.array = np.array([b"abc", b"d"])
+        assert model.array.dtype == np.dtype("S4")
+        assert_array_equal(model.array, [b"abc", b"d"])
 
 
 @pytest.mark.parametrize("filename", ["test.asdf", "test.fits"])

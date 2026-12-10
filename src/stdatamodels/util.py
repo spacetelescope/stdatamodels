@@ -7,18 +7,15 @@ import numpy as np
 from asdf import treeutil
 from asdf.treeutil import RemoveNode
 from astropy.io import fits
-from numpy.lib.recfunctions import merge_arrays
 
 
 def gentle_asarray(a, dtype):
     """
-    Convert to dtype ignoring case differences in column names for structured arrays (tables).
-
-    When name conflicts occur (the cases differ) the name from ``dtype`` will be used.
+    Convert an array to a non-structured dtype, preserving equivalent byte orders.
 
     Parameters
     ----------
-    a : np.ndarray
+    a : array-like
         Array which will be converted to the new dtype.
     dtype : np.dtype
         The dtype of the new array.
@@ -27,8 +24,15 @@ def gentle_asarray(a, dtype):
     -------
     new_array : np.ndarray
         Array converted to the new dtype.
+
+    Raises
+    ------
+    ValueError
+        If the requested dtype is structured.
     """
     out_dtype = np.dtype(dtype)
+    if out_dtype.fields is not None:
+        raise ValueError("gentle_asarray does not support structured datatypes")
 
     if not isinstance(a, np.ndarray):
         try:
@@ -36,47 +40,8 @@ def gentle_asarray(a, dtype):
         except Exception as err:
             raise ValueError(f"Can't convert {type(a)!s} to ndarray") from err
         return a
-    in_dtype = a.dtype
-
-    if in_dtype.fields is None or out_dtype.fields is None:
-        if (
-            in_dtype.fields is None
-            and out_dtype.fields is None
-            and np.can_cast(in_dtype, out_dtype, "equiv")
-        ):
-            return a
-        return np.asanyarray(a, out_dtype)
-
-    # this function should not handle nested structured dtypes
-    # as they aren't handled well by merge_arrays (which currently flattens the dtype)
-    for dt in (in_dtype, out_dtype):
-        for n in dt.names:
-            if dt[n].names is not None:
-                msg = f"gentle_asarray does not support nested structured dtypes: {dt}"
-                raise ValueError(msg)
-
-    if in_dtype == out_dtype:
+    if a.dtype.fields is None and np.can_cast(a.dtype, out_dtype, "equiv"):
         return a
-
-    # check if names match (ignoring case)
-    in_lower_names = [n.lower() for n in in_dtype.names]
-    out_lower_names = [n.lower() for n in out_dtype.names]
-    if set(out_lower_names) != set(in_lower_names):
-        raise ValueError(
-            "Column names don't match schema. Schema has "
-            f"{str(set(out_lower_names).difference(set(in_lower_names)))}. "
-            f"Data has {str(set(in_lower_names).difference(set(out_lower_names)))}"
-        )
-
-    if in_lower_names != out_lower_names:
-        reordered_names = sorted(in_dtype.names, key=lambda n: out_lower_names.index(n.lower()))
-        a = merge_arrays([a[n] for n in reordered_names], flatten=True)
-        in_dtype = a.dtype
-
-    in_subdtypes = [in_dtype[n] for n in in_dtype.names]
-    out_subdtypes = [out_dtype[n] for n in out_dtype.names]
-    if in_subdtypes == out_subdtypes:
-        return a.view(dtype=out_dtype)
     return np.asanyarray(a, out_dtype)
 
 
