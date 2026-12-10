@@ -287,6 +287,75 @@ def test_fits_comments(tmp_path):
         assert any(c for c in hdulist["TABLE"].header.cards if c.comment == "Table comment")
 
 
+@pytest.mark.parametrize("cached", [False, True])
+@pytest.mark.parametrize("existing_type", [fits.ImageHDU, fits.BinTableHDU])
+def test_replace_hdu_with_table(cached, existing_type):
+    """Table replacement preserves header cards and units with or without a cache."""
+    existing = existing_type(name="TABLE")
+    existing.header["OBSERVER"] = ("Jane", "Observer name")
+    existing.header.append(("COMMENT", "first"))
+    existing.header.append(("COMMENT", "second"))
+    table = Table({"value": np.array([1.0], dtype="f4")})
+    table["value"].unit = "micron"
+    cache = {("TABLE", 1): existing} if cached else None
+
+    with fits.HDUList([fits.PrimaryHDU(), existing]) as hdulist:
+        result = fits_support._get_or_make_hdu(
+            hdulist, "TABLE", index=0, hdu_type=fits.BinTableHDU, value=table, _cache=cache
+        )
+        assert hdulist["TABLE"] is result
+        assert len(hdulist) == 2
+        assert result.header["OBSERVER"] == "Jane"
+        assert result.header.comments["OBSERVER"] == "Observer name"
+        assert list(result.header["COMMENT"]) == ["first", "second"]
+        assert result.header["TUNIT1"] == "micron"
+        assert str(table["value"].unit) == "micron"
+        assert_array_equal(result.data["value"], [1.0])
+        if cached:
+            assert cache[("TABLE", 1)] is result
+
+
+def test_cached_hdu_type_replacement():
+    """Replacing a cached HDU updates the cache for subsequent lookups."""
+    existing = fits.ImageHDU(name="TABLE")
+    cache = {("TABLE", 1): existing}
+    with fits.HDUList([fits.PrimaryHDU(), existing]) as hdulist:
+        result = fits_support._get_or_make_hdu(
+            hdulist, "TABLE", index=0, hdu_type=fits.BinTableHDU, _cache=cache
+        )
+        assert (
+            fits_support._get_or_make_hdu(
+                hdulist, "TABLE", index=0, hdu_type=fits.BinTableHDU, _cache=cache
+            )
+            is result
+        )
+        assert hdulist["TABLE"] is result
+
+
+def test_table_replaces_preexisting_hdu():
+    """The FITS writer finds a pre-existing HDU when initializing its cache."""
+    existing = fits.ImageHDU(name="TABLE")
+    existing.header["OBSERVER"] = "Jane"
+    table = Table({"value": np.array([1.0], dtype="f4")})
+    schema = {
+        "type": "object",
+        "properties": {
+            "table": {
+                "fits_hdu": "TABLE",
+                "datatype": [{"name": "value", "datatype": "float32"}],
+                "ndim": 1,
+            }
+        },
+    }
+
+    with fits.HDUList([fits.PrimaryHDU(), existing]) as hdulist:
+        fits_support.to_fits({"table": table}, schema, hdulist=hdulist)
+        assert len([hdu for hdu in hdulist if hdu.name == "TABLE"]) == 1
+        assert isinstance(hdulist["TABLE"], fits.BinTableHDU)
+        assert hdulist["TABLE"].header["OBSERVER"] == "Jane"
+        assert_array_equal(hdulist["TABLE"].data["value"], [1.0])
+
+
 def test_metadata_doesnt_override(tmp_path):
     file_path = tmp_path / "test.fits"
 

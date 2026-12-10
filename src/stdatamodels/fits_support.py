@@ -185,12 +185,26 @@ def _make_hdu(hdulist, hdu_name, index=None, hdu_type=None, value=None):
         if hdu_type is None:
             hdu_type = fits.ImageHDU
 
+    unit_strings = None
+    if isinstance(value, Table) and hdu_type == fits.BinTableHDU:
+        # Avoid Astropy normalizing or rejecting the original unit strings.
+        unit_strings = [
+            None if column.unit is None else str(column.unit) for column in value.itercols()
+        ]
+        value = value.copy(copy_data=False)
+        for column in value.itercols():
+            column.unit = None
+
     if hdu_type == fits.PrimaryHDU:
         hdu = hdu_type(value)
     else:
         hdu = hdu_type(value, name=hdu_name)
     if index is not None:
         hdu.ver = index + 1
+    if unit_strings is not None:
+        for column_index, unit_string in enumerate(unit_strings, start=1):
+            if unit_string is not None:
+                hdu.header[f"TUNIT{column_index}"] = unit_string
     hdulist.append(hdu)
     return hdu
 
@@ -209,40 +223,35 @@ def _get_or_make_hdu(hdulist, hdu_name, index=None, hdu_type=None, value=None, _
         # https://github.com/spacetelescope/stdatamodels/pull/109
         del ref
         return result
-    # Bypass get_hdu when there's a cache because try: hdulist[pair] is slow.
-    # We know that if the pair isn't in the cache it needs to be made.
     if _cache is not None:
         pair = _get_hdu_pair(hdu_name, index=index)
-        if pair in _cache:
-            hdu = _cache[pair]
-            if hdu_type is not None and not isinstance(hdu, hdu_type):
-                # this is used for Table-like hdus
-                new_hdu = _make_hdu(hdulist, hdu_name, index=index, hdu_type=hdu_type, value=value)
-                for card in hdu.header.cards:
-                    if not is_builtin_fits_keyword(card.keyword):
-                        new_hdu.header[card.keyword] = (card.value, card.comment)
-                hdulist.remove(hdu)
-                hdu = new_hdu
-            return hdu
-        hdu = _make_hdu(hdulist, hdu_name, index=index, hdu_type=hdu_type, value=value)
-        # add new HDU to the cache
-        _cache[pair] = hdu
-        return hdu
-    # original behavior, currently still used for extra_fits handling
-    try:
-        hdu = get_hdu(hdulist, hdu_name, index=index)
-    except AttributeError:
-        hdu = _make_hdu(hdulist, hdu_name, index=index, hdu_type=hdu_type, value=value)
+        hdu = _cache.get(pair)
     else:
-        if hdu_type is not None and not isinstance(hdu, hdu_type):
-            new_hdu = _make_hdu(hdulist, hdu_name, index=index, hdu_type=hdu_type, value=value)
+        try:
+            hdu = get_hdu(hdulist, hdu_name, index=index)
+        except AttributeError:
+            hdu = None
+
+    if (
+        hdu is None
+        or isinstance(value, Table)
+        or (hdu_type is not None and not isinstance(hdu, hdu_type))
+    ):
+        new_hdu = _make_hdu(hdulist, hdu_name, index=index, hdu_type=hdu_type, value=value)
+        if hdu is not None:
+            # Copy header cards to the new HDU (append instead of replace for comments)
             for card in hdu.header.cards:
                 if not is_builtin_fits_keyword(card.keyword):
-                    new_hdu.header[card.keyword] = (card.value, card.comment)
+                    if not card.keyword.strip() or card.keyword == "COMMENT":
+                        new_hdu.header.append(card, end=True)
+                    else:
+                        new_hdu.header[card.keyword] = (card.value, card.comment)
             hdulist.remove(hdu)
-            hdu = new_hdu
-        elif value is not None:
-            hdu.data = value
+        hdu = new_hdu
+        if _cache is not None:
+            _cache[pair] = hdu
+    elif value is not None and _cache is None:
+        hdu.data = value
     return hdu
 
 
@@ -301,69 +310,15 @@ def _fits_element_writer(
         hdu.header.append((fits_keyword, instance, comment), end=True)
 
 
-def _make_table_hdu(hdulist, hdu_name, index, table):
-    """
-    Create or replace a BinTableHDU from an astropy Table, preserving non-builtin header cards.
-
-    Parameters
-    ----------
-    hdulist : `~astropy.io.fits.HDUList` or `weakref.ReferenceType`
-        The HDU list to which the table HDU will be added.
-    hdu_name : str
-        The name of the HDU.
-    index : int
-        The index of the HDU in the sequence.
-    table : `~astropy.table.Table`
-        The table data to be written to the HDU.
-
-    Returns
-    -------
-    `~astropy.io.fits.BinTableHDU`
-        The created or replaced BinTableHDU.
-    """
-    if isinstance(hdulist, weakref.ReferenceType):
-        ref = hdulist()
-        result = _make_table_hdu(ref, hdu_name, index, table)
-        del ref
-        return result
-
-    # unit strings must be stripped before call to BinTableHDU because that class
-    # will raise on unit strings FITS does not recognize, but we want to preserve those.
-    unit_strings = [
-        None if column.unit is None else str(column.unit) for column in table.itercols()
-    ]
-    table_for_fits = table.copy(copy_data=False)
-    for column in table_for_fits.itercols():
-        column.unit = None
-    hdu = fits.BinTableHDU(data=table_for_fits, name=hdu_name)
-    hdu.ver = index + 1
-    try:
-        existing = get_hdu(hdulist, hdu_name, index=index)
-        for key, val, comment in existing.header.cards:
-            if not is_builtin_fits_keyword(key):
-                if not key.strip() or key == "COMMENT":
-                    hdu.header.append((key, val, comment), end=True)
-                else:
-                    hdu.header[key] = (val, comment)
-        hdulist.remove(existing)
-    except AttributeError:
-        pass
-
-    # put the columns into TUNIT header keywords manually
-    for column_index, unit_string in enumerate(unit_strings, start=1):
-        if unit_string is not None:
-            hdu.header[f"TUNIT{column_index}"] = unit_string
-    hdulist.append(hdu)
-    return hdu
-
-
 def _fits_array_writer(fits_context, validator, _, instance, schema, fits_hdu_cache=None):
     if instance is None:
         return
 
     instance_id = id(instance)
+    is_table = isinstance(instance, Table)
 
-    if isinstance(instance, Table):
+    if is_table:
+        # If top-level ndim is explicitly defined in table schema, check that it's one-dimensional
         if "ndim" in schema and schema["ndim"] != 1:
             yield ValidationError(
                 f"Wrong number of dimensions: Expected {schema['ndim']}, got 1",
@@ -378,21 +333,6 @@ def _fits_array_writer(fits_context, validator, _, instance, schema, fits_hdu_ca
         if "datatype" in schema:
             yield from validate._validate_datatype(validator, schema["datatype"], instance, schema)
 
-        hdu_name = _get_hdu_name(schema)
-        if hdu_name == 0:
-            raise ValueError("Schema for table data does not specify a non-primary hdu name")
-        index = fits_context.sequence_index
-        if index is None:
-            index = 0
-
-        linked = fits_context.extension_array_links.get(instance_id)
-        if linked is None:
-            hdu = _make_table_hdu(fits_context.hdulist, hdu_name, index, instance)
-            if fits_hdu_cache is not None:
-                pair = _get_hdu_pair(hdu_name, index=index)
-                fits_hdu_cache[pair] = hdu
-        else:
-            hdu = get_hdu(fits_context.hdulist(), hdu_name, index=index)
     else:
         instance = np.asanyarray(instance)
 
@@ -406,15 +346,32 @@ def _fits_array_writer(fits_context, validator, _, instance, schema, fits_hdu_ca
         if "datatype" in schema:
             yield from validate._validate_datatype(validator, schema["datatype"], instance, schema)
 
-        hdu_name = _get_hdu_name(schema)
-        index = fits_context.sequence_index
-        if index is None:
-            index = 0
+    hdu_name = _get_hdu_name(schema)
+    index = fits_context.sequence_index
+    if index is None:
+        index = 0
 
+    if is_table:
+        if hdu_name == 0:
+            raise ValueError("Schema for table data does not specify a non-primary hdu name")
+        hdu_type = fits.BinTableHDU
+        value = instance
+    else:
         hdu_type = _get_hdu_type(hdu_name, schema=schema, value=instance)
+        value = None
+
+    if is_table and instance_id in fits_context.extension_array_links:
+        hdu = get_hdu(fits_context.hdulist(), hdu_name, index=index)
+    else:
         hdu = _get_or_make_hdu(
-            fits_context.hdulist, hdu_name, index=index, hdu_type=hdu_type, _cache=fits_hdu_cache
+            fits_context.hdulist,
+            hdu_name,
+            index=index,
+            hdu_type=hdu_type,
+            value=value,
+            _cache=fits_hdu_cache,
         )
+    if not is_table:
         hdu.data = instance
 
     if instance_id in fits_context.extension_array_links:
@@ -497,7 +454,9 @@ def _get_validators(hdulist):
 
     # Initialize a cache of HDUs for the validator.
     # This allows bypassing very slow indexing into hdulist
-    fits_hdu_cache = {(hdu.name, hdu.ver - 1): hdu for hdu in hdulist}
+    fits_hdu_cache = {
+        _get_hdu_pair(0 if hdu.name == "PRIMARY" else hdu.name, hdu.ver - 1): hdu for hdu in hdulist
+    }
     partial_fits_array_writer = partial(
         _fits_array_writer, fits_context, fits_hdu_cache=fits_hdu_cache
     )
