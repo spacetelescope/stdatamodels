@@ -470,6 +470,72 @@ def test_table_array_validation_rejects_invalid_data(table_schema, match):
         assert model.instance["group"]["table"] is table
 
 
+@pytest.mark.parametrize(
+    ("extension", "validate_arrays", "strict_validation", "outcome"),
+    [
+        ("fits", False, False, "error"),
+        ("fits", False, True, "error"),
+        ("fits", True, False, "error"),
+        ("fits", True, True, "error"),
+        ("asdf", False, False, "saved"),
+        ("asdf", False, True, "saved"),
+        ("asdf", True, False, "warning"),
+        ("asdf", True, True, "error"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("edit", "message"),
+    [("rename", "Wrong name in field"), ("dtype", "not compatible")],
+)
+def test_inplace_table_edit_save_validation(
+    tmp_path, extension, validate_arrays, strict_validation, outcome, edit, message
+):
+    """
+    Saving an in-place table edit follows FITS and ASDF array-validation settings.
+
+    This test bakes in a known issue where FITS saves don't respect validate_arrays
+    and just raises an error regardless.
+    """
+    schema = {
+        "type": "object",
+        "properties": {
+            "meta": {"type": "object", "properties": {}},
+            "table": {
+                "fits_hdu": "TABLE",
+                "datatype": [{"name": "value", "datatype": "float32"}],
+            },
+        },
+    }
+    path = tmp_path / f"edited.{extension}"
+    with DataModel(
+        schema=schema, validate_arrays=validate_arrays, strict_validation=strict_validation
+    ) as model:
+        model.table = Table({"value": np.array([1.5], dtype="f4")})
+        if edit == "rename":
+            model.table.rename_column("value", "VALUE")
+        else:
+            model.table.replace_column("value", np.array([1.5], dtype="f8"))
+
+        if outcome == "error":
+            with pytest.raises(ValidationError, match=message):
+                model.save(path)
+        elif outcome == "warning":
+            with pytest.warns(ValidationWarning, match=message):
+                model.save(path)
+        else:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", ValidationWarning)
+                model.save(path)
+
+    if outcome != "error":
+        with asdf.open(path) as af:
+            table = af["table"]
+            if edit == "rename":
+                assert table.colnames == ["VALUE"]
+            else:
+                assert table["value"].dtype == np.dtype("f8")
+
+
 def test_validation_memory_leak():
     """
     Test that assigning an array to a model and then overwriting
