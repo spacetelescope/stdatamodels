@@ -31,6 +31,7 @@ def _cast(val, schema):
 
         dtype = ndarray.asdf_datatype_to_numpy_dtype(schema["datatype"])
         if dtype.names is not None:
+            # Check if this is a structured array by seeing if the dtype has named fields
             val = _as_table(val, schema)
         else:
             val = util.gentle_asarray(val, dtype)
@@ -75,26 +76,27 @@ def _as_table(val, schema):
 
     Returns
     -------
-    astropy.table.Table
-        The data as an astropy Table with columns matching the schema.
+    `~astropy.table.Table`
+        The data as a Table with columns matching the schema.
     """
     allow_extra_columns = schema.get("allow_extra_columns", False)
     schema_datatypes = schema["datatype"]
 
     fits_columns = None
     if isinstance(val, Table):
-        converted = isinstance(val, QTable)
+        from_qtable = isinstance(val, QTable)
         for column in val.itercols():
             if isinstance(column, BaseColumn):
                 continue
             unmasked = column.unmasked if isinstance(column, Masked) else column
             if type(unmasked) not in (u.Quantity, Angle, Longitude, Latitude):
+                # check for columns that can't be supported by basic Table conversion
                 raise TypeError(
                     f"Unsupported table mixin column {column.info.name!r} "
                     f"of type {type(column).__name__}"
                 )
-            converted = True
-        if converted:
+            from_qtable = True
+        if from_qtable:
             warnings.warn(
                 "QTable and quantity or angle columns are converted to ordinary Table "
                 "and Column objects; specialized behavior is not preserved.",
@@ -131,6 +133,7 @@ def _as_table(val, schema):
             val = Table(columns, meta=val.meta, copy=False)
 
     if isinstance(val, Table):
+        # match input column names to schema column names ignoring case
         input_names = val.colnames
         schema_names = ndarray.asdf_datatype_to_numpy_dtype(schema_datatypes).names
         input_lower = [name.lower() for name in input_names]
@@ -191,6 +194,7 @@ def _as_table(val, schema):
         return table
 
     for name in dtype.names:
+        # Make the column match the schema's expected shape and dtype
         original_name = input_by_name[name.lower()]
         column = val[original_name]
         field_dtype = dtype[name]
@@ -207,6 +211,7 @@ def _as_table(val, schema):
         if column is not val[original_name]:
             val.replace_column(original_name, column)
         if original_name != name:
+            # Match the case of the schema column name
             val.rename_column(original_name, name)
 
     extra_names = [name for name in input_names if name.lower() not in schema_lower]
