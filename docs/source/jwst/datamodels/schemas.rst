@@ -146,17 +146,6 @@ since this would make files less portable).
     May be either an integer (for a single-dimensional shape),
     or a list of integers.
 
-When a masked array or a table with masked columns is assigned to a
-schema-defined table, a warning is emitted and the masks are discarded.
-The underlying values, not the fill values, are retained.
-
-When a ``QTable`` or a table with standard ``Quantity``, ``Angle``,
-``Longitude``, or ``Latitude`` columns is assigned to a schema-defined table,
-a warning is emitted and those objects are converted to ordinary ``Table`` and
-``Column`` objects. Their specialized behavior is not retained. Other mixin
-columns, including other quantity subclasses, are unsupported and raise
-``TypeError`` even when they are extra columns.
-
 FITS-specific Schema Attributes
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
