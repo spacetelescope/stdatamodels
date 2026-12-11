@@ -8,6 +8,7 @@ from datetime import datetime
 from functools import partial
 
 import asdf
+import astropy.units as u
 import numpy as np
 from asdf import schema as asdf_schema
 from asdf import tagged, treeutil
@@ -16,6 +17,7 @@ from asdf.tags.core import HistoryEntry, NDArrayType, ndarray
 from asdf.util import HashableDict, uri_match
 from astropy import time
 from astropy.io import fits
+from astropy.table import Table
 from astropy.utils.exceptions import AstropyWarning
 
 from . import properties, util, validate
@@ -112,7 +114,9 @@ def _get_hdu_type(hdu_name, schema=None, value=None):
         if dtype.fields is not None:
             hdu_type = fits.BinTableHDU
     elif value is not None:
-        if hasattr(value, "dtype") and value.dtype.names is not None:
+        if isinstance(value, Table):
+            hdu_type = fits.BinTableHDU
+        elif hasattr(value, "dtype") and value.dtype.names is not None:
             hdu_type = fits.BinTableHDU
     return hdu_type
 
@@ -181,12 +185,26 @@ def _make_hdu(hdulist, hdu_name, index=None, hdu_type=None, value=None):
         if hdu_type is None:
             hdu_type = fits.ImageHDU
 
+    unit_strings = None
+    if isinstance(value, Table) and hdu_type == fits.BinTableHDU:
+        # Avoid Astropy normalizing or rejecting the original unit strings.
+        unit_strings = [
+            None if column.unit is None else str(column.unit) for column in value.itercols()
+        ]
+        value = value.copy(copy_data=False)
+        for column in value.itercols():
+            column.unit = None
+
     if hdu_type == fits.PrimaryHDU:
         hdu = hdu_type(value)
     else:
         hdu = hdu_type(value, name=hdu_name)
     if index is not None:
         hdu.ver = index + 1
+    if unit_strings is not None:
+        for column_index, unit_string in enumerate(unit_strings, start=1):
+            if unit_string is not None:
+                hdu.header[f"TUNIT{column_index}"] = unit_string
     hdulist.append(hdu)
     return hdu
 
@@ -205,40 +223,35 @@ def _get_or_make_hdu(hdulist, hdu_name, index=None, hdu_type=None, value=None, _
         # https://github.com/spacetelescope/stdatamodels/pull/109
         del ref
         return result
-    # Bypass get_hdu when there's a cache because try: hdulist[pair] is slow.
-    # We know that if the pair isn't in the cache it needs to be made.
     if _cache is not None:
         pair = _get_hdu_pair(hdu_name, index=index)
-        if pair in _cache:
-            hdu = _cache[pair]
-            if hdu_type is not None and not isinstance(hdu, hdu_type):
-                # this is used for Table-like hdus
-                new_hdu = _make_hdu(hdulist, hdu_name, index=index, hdu_type=hdu_type, value=value)
-                for card in hdu.header.cards:
-                    if not is_builtin_fits_keyword(card.keyword):
-                        new_hdu.header[card.keyword] = (card.value, card.comment)
-                hdulist.remove(hdu)
-                hdu = new_hdu
-            return hdu
-        hdu = _make_hdu(hdulist, hdu_name, index=index, hdu_type=hdu_type, value=value)
-        # add new HDU to the cache
-        _cache[pair] = hdu
-        return hdu
-    # original behavior, currently still used for extra_fits handling
-    try:
-        hdu = get_hdu(hdulist, hdu_name, index=index)
-    except AttributeError:
-        hdu = _make_hdu(hdulist, hdu_name, index=index, hdu_type=hdu_type, value=value)
+        hdu = _cache.get(pair)
     else:
-        if hdu_type is not None and not isinstance(hdu, hdu_type):
-            new_hdu = _make_hdu(hdulist, hdu_name, index=index, hdu_type=hdu_type, value=value)
+        try:
+            hdu = get_hdu(hdulist, hdu_name, index=index)
+        except AttributeError:
+            hdu = None
+
+    if (
+        hdu is None
+        or isinstance(value, Table)
+        or (hdu_type is not None and not isinstance(hdu, hdu_type))
+    ):
+        new_hdu = _make_hdu(hdulist, hdu_name, index=index, hdu_type=hdu_type, value=value)
+        if hdu is not None:
+            # Copy header cards to the new HDU (append instead of replace for comments)
             for card in hdu.header.cards:
                 if not is_builtin_fits_keyword(card.keyword):
-                    new_hdu.header[card.keyword] = (card.value, card.comment)
+                    if not card.keyword.strip() or card.keyword == "COMMENT":
+                        new_hdu.header.append(card, end=True)
+                    else:
+                        new_hdu.header[card.keyword] = (card.value, card.comment)
             hdulist.remove(hdu)
-            hdu = new_hdu
-        elif value is not None:
-            hdu.data = value
+        hdu = new_hdu
+        if _cache is not None:
+            _cache[pair] = hdu
+    elif value is not None and _cache is None:
+        hdu.data = value
     return hdu
 
 
@@ -302,30 +315,65 @@ def _fits_array_writer(fits_context, validator, _, instance, schema, fits_hdu_ca
         return
 
     instance_id = id(instance)
+    is_table = isinstance(instance, Table)
 
-    instance = np.asanyarray(instance)
+    if is_table:
+        # If top-level ndim is explicitly defined in table schema, check that it's one-dimensional
+        if "ndim" in schema and schema["ndim"] != 1:
+            yield ValidationError(
+                f"Wrong number of dimensions: Expected {schema['ndim']}, got 1",
+                instance=repr(instance),
+            )
+        if "max_ndim" in schema and schema["max_ndim"] < 1:
+            yield ValidationError(
+                f"Wrong number of dimensions: Expected max of {schema['max_ndim']}, got 1",
+                instance=repr(instance),
+            )
+        # Validate against schema datatype
+        if "datatype" in schema:
+            yield from validate._validate_datatype(validator, schema["datatype"], instance, schema)
 
-    if not len(instance.shape):
-        return
+    else:
+        instance = np.asanyarray(instance)
 
-    if "ndim" in schema:
-        yield from ndarray.validate_ndim(validator, schema["ndim"], instance, schema)
-    if "max_ndim" in schema:
-        yield from ndarray.validate_max_ndim(validator, schema["max_ndim"], instance, schema)
-    if "datatype" in schema:
-        yield from validate._validate_datatype(validator, schema["datatype"], instance, schema)
+        if not len(instance.shape):
+            return
+
+        if "ndim" in schema:
+            yield from ndarray.validate_ndim(validator, schema["ndim"], instance, schema)
+        if "max_ndim" in schema:
+            yield from ndarray.validate_max_ndim(validator, schema["max_ndim"], instance, schema)
+        if "datatype" in schema:
+            yield from validate._validate_datatype(validator, schema["datatype"], instance, schema)
 
     hdu_name = _get_hdu_name(schema)
     index = fits_context.sequence_index
     if index is None:
         index = 0
 
-    hdu_type = _get_hdu_type(hdu_name, schema=schema, value=instance)
-    hdu = _get_or_make_hdu(
-        fits_context.hdulist, hdu_name, index=index, hdu_type=hdu_type, _cache=fits_hdu_cache
-    )
+    if is_table:
+        if hdu_name == 0:
+            raise ValueError("Schema for table data does not specify a non-primary hdu name")
+        hdu_type = fits.BinTableHDU
+        value = instance
+    else:
+        hdu_type = _get_hdu_type(hdu_name, schema=schema, value=instance)
+        value = None
 
-    hdu.data = instance
+    if is_table and instance_id in fits_context.extension_array_links:
+        hdu = get_hdu(fits_context.hdulist(), hdu_name, index=index)
+    else:
+        hdu = _get_or_make_hdu(
+            fits_context.hdulist,
+            hdu_name,
+            index=index,
+            hdu_type=hdu_type,
+            value=value,
+            _cache=fits_hdu_cache,
+        )
+    if not is_table:
+        hdu.data = instance
+
     if instance_id in fits_context.extension_array_links:
         if fits_context.extension_array_links[instance_id]() is not hdu:
             raise ValueError("Linking one array to multiple hdus is not supported")
@@ -406,7 +454,9 @@ def _get_validators(hdulist):
 
     # Initialize a cache of HDUs for the validator.
     # This allows bypassing very slow indexing into hdulist
-    fits_hdu_cache = {(hdu.name, hdu.ver - 1): hdu for hdu in hdulist}
+    fits_hdu_cache = {
+        _get_hdu_pair(0 if hdu.name == "PRIMARY" else hdu.name, hdu.ver - 1): hdu for hdu in hdulist
+    }
     partial_fits_array_writer = partial(
         _fits_array_writer, fits_context, fits_hdu_cache=fits_hdu_cache
     )
@@ -495,9 +545,13 @@ def _create_tagged_dict_for_fits_array(hdu, hdu_index):
     )
 
 
+def _fits_rec_to_array(record):
+    return Table(record).as_array()
+
+
 def _normalize_arrays(tree):
     """
-    Convert arrays in the tree to C-contiguous.
+    Convert FITS records to arrays and make arrays in the tree C-contiguous.
 
     They are written to disk by astropy.io.fits in C-contiguous, and we
     don't want the asdf library to notice the change in memory
@@ -511,16 +565,17 @@ def _normalize_arrays(tree):
     Returns
     -------
     tree : dict
-        The ASDF tree with all arrays converted to C-contiguous.
+        The ASDF tree with FITS records converted and arrays made C-contiguous.
     """
 
     def normalize_array(node):
-        if isinstance(node, np.ndarray):
-            # We can't use np.ascontiguousarray because it converts FITS_rec
-            # to vanilla np.ndarray, which results in misinterpretation of
-            # unsigned int values.
-            if not node.flags.c_contiguous:
-                node = node.copy()
+        if isinstance(node, fits.FITS_rec):
+            # Although table-type data should typically be Astropy Table objects,
+            # this conditional can be hit when model type coercion makes it so a table
+            # in the ASDF tree is no longer in the schema and takes a separate load path
+            node = _fits_rec_to_array(node)
+        if isinstance(node, np.ndarray) and not node.flags.c_contiguous:
+            node = node.copy()
         return node
 
     return treeutil.walk_and_modify(tree, normalize_array)
@@ -604,12 +659,7 @@ def to_fits(tree, schema, hdulist=None):
 
 def _create_asdf_hdu(tree):
     buffer = io.BytesIO()
-    # convert all FITS_rec instances to numpy arrays, this is needed as
-    # some arrays loaded from the FITS data for old files may not be defined
-    # in the current schemas. These will be loaded as FITS_rec instances but
-    # not linked back (and safely converted) on write if they are removed
-    # from the schema.
-    asdf.AsdfFile(util.convert_fitsrec_to_array_in_tree(tree)).write_to(buffer)
+    asdf.AsdfFile(tree).write_to(buffer)
     buffer.seek(0)
 
     data = np.array(buffer.getbuffer(), dtype=np.uint8)[None, :]
@@ -788,7 +838,12 @@ def _load_extra_fits(hdulist, known_keywords, known_datas, tree):
 
             if hdu not in known_datas:
                 if hdu.data is not None:
-                    properties.put_value(["extra_fits", hdu.name, "data"], hdu.data, tree)
+                    data = (
+                        _fits_rec_to_array(hdu.data)
+                        if isinstance(hdu.data, fits.FITS_rec)
+                        else hdu.data
+                    )
+                    properties.put_value(["extra_fits", hdu.name, "data"], data, tree)
 
 
 def _load_history(hdulist, tree):
@@ -934,7 +989,11 @@ def _map_hdulist_to_arrays(hdulist, af):
 
 def from_fits_hdu(hdu, schema):
     """
-    Read the data from a FITS HDU into a numpy ndarray.
+    Read the data from a FITS HDU.
+
+    For BinTableHDUs, returns an astropy Table (units are populated automatically
+    from TUNIT keywords by ``astropy.io.fits``).
+    For image HDUs, casts the numpy array to the dtype specified in the schema.
 
     Parameters
     ----------
@@ -945,25 +1004,27 @@ def from_fits_hdu(hdu, schema):
 
     Returns
     -------
-    data : numpy.ndarray
+    data : astropy.table.Table or numpy.ndarray
         The data from the FITS HDU
     """
-    data = hdu.data
-
-    # Save the column listeners for possible restoration
-    if hasattr(data, "_coldefs"):
-        listeners = data._coldefs._listeners
-    else:
-        listeners = None
-
-    # Cast array to type mentioned in schema
-    data = properties._cast(data, schema)
-
-    # Casting a table loses the column listeners, so restore them
-    if listeners is not None:
-        data._coldefs._listeners = listeners
-
-    return data
+    if isinstance(hdu, fits.BinTableHDU):
+        unit_strings = [
+            hdu.header.get(f"TUNIT{column_index}")
+            for column_index in range(1, len(hdu.columns) + 1)
+        ]
+        # Table.read populates units from TUNIT keywords automatically,
+        # but it doesn't correctly handle FITS-incompatible unit strings.
+        # unit_parse_strict='silent' avoids UnitsWarning but still the call would mangle
+        # FITS-incompatible units.
+        # So call Table.read, suppress warnings with unit_parse_strict='silent',
+        # and then manually set units from TUNIT keywords.
+        table = Table.read(hdu, unit_parse_strict="silent", mask_invalid=False)
+        for column, unit_string in zip(table.itercols(), unit_strings, strict=False):
+            if unit_string is not None:
+                column.unit = u.Unit(unit_string, parse_strict="silent")
+        return properties._cast(table, schema)
+    # Image HDU: cast to schema dtype
+    return properties._cast(hdu.data, schema)
 
 
 def _can_skip_fits_update(hdulist, asdf_struct, context):

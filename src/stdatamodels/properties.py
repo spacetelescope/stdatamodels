@@ -1,32 +1,22 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
 import copy
+import warnings
 from collections.abc import Mapping
 
+import astropy.units as u
 import numpy as np
 from asdf.tags.core import ndarray
+from astropy.coordinates import Angle, Latitude, Longitude
 from astropy.io import fits
+from astropy.table import Column, QTable, Table
+from astropy.table.column import BaseColumn
+from astropy.utils.masked import Masked
 
 from . import schema as mschema
 from . import util, validate
 
 __all__ = ["ListNode", "ObjectNode"]
-
-
-def _is_struct_array(val):
-    return (
-        isinstance(val, (np.ndarray, fits.FITS_rec))
-        and val.dtype.names is not None
-        and val.dtype.fields is not None
-    )
-
-
-def _is_struct_array_precursor(val):
-    return isinstance(val, list) and isinstance(val[0], tuple)
-
-
-def _is_struct_array_schema(schema):
-    return isinstance(schema["datatype"], list) and any("name" in t for t in schema["datatype"])
 
 
 def _cast(val, schema):
@@ -39,78 +29,27 @@ def _cast(val, schema):
         if isinstance(val, ndarray.NDArrayType):
             val = val._make_array()
 
-        allow_extra_columns = False
-        if (
-            _is_struct_array_schema(schema)
-            and len(val)
-            and (_is_struct_array_precursor(val) or _is_struct_array(val))
-        ):
-            # we are dealing with a structured array. Because we may
-            # modify schema (to add shape), we make a deep copy of the
-            # schema here:
-            schema = copy.deepcopy(schema)
-
-            if "allow_extra_columns" in schema:
-                allow_extra_columns = schema["allow_extra_columns"]
-
-            for t, v in zip(schema["datatype"], val[0], strict=False):
-                if not isinstance(t, Mapping):
-                    continue
-
-                aval = np.asanyarray(v)
-                shape = aval.shape
-                val_ndim = len(shape)
-
-                # make sure that if 'ndim' is specified for a field,
-                # it matches the dimensionality of val's field:
-                if "ndim" in t and val_ndim != t["ndim"]:
-                    raise ValueError(
-                        "Array has wrong number of dimensions. Expected {}, got {}".format(
-                            t["ndim"], val_ndim
-                        )
-                    )
-
-                if "max_ndim" in t and val_ndim > t["max_ndim"]:
-                    raise ValueError(
-                        "Array has wrong number of dimensions. Expected <= {}, got {}".format(
-                            t["max_ndim"], val_ndim
-                        )
-                    )
-
-                # if shape of a field's value is not specified in the schema,
-                # add it to the schema based on the shape of the actual data:
-                if "shape" not in t:
-                    t["shape"] = shape
-
         dtype = ndarray.asdf_datatype_to_numpy_dtype(schema["datatype"])
-
-        # save columns in case this is cast back to a fitsrec
-        if hasattr(val, "columns"):
-            cols = val.columns
+        if dtype.names is not None:
+            # Check if this is a structured array by seeing if the dtype has named fields
+            val = _as_table(val, schema)
         else:
-            cols = None
-        val = util.gentle_asarray(val, dtype, allow_extra_columns=allow_extra_columns)
+            val = util.gentle_asarray(val, dtype)
 
-        if dtype.fields is not None:
-            val = _as_fitsrec(val)
-            if cols is not None:
-                for col in cols:
-                    if col.name in val.names and col.unit is not None:
-                        val.columns[col.name].unit = col.unit
-
-    if "ndim" in schema and len(val.shape) != schema["ndim"]:
-        raise ValueError(
-            "Array has wrong number of dimensions.  Expected {}, got {}".format(
-                schema["ndim"], len(val.shape)
+    if "ndim" in schema or "max_ndim" in schema:
+        ndim = 1 if isinstance(val, Table) else len(val.shape)
+        if "ndim" in schema and ndim != schema["ndim"]:
+            raise ValueError(
+                "Array has wrong number of dimensions.  Expected {}, got {}".format(
+                    schema["ndim"], ndim
+                )
             )
-        )
-
-    if "max_ndim" in schema and len(val.shape) > schema["max_ndim"]:
-        raise ValueError(
-            "Array has wrong number of dimensions.  Expected <= {}, got {}".format(
-                schema["max_ndim"], len(val.shape)
+        if "max_ndim" in schema and ndim > schema["max_ndim"]:
+            raise ValueError(
+                "Array has wrong number of dimensions.  Expected <= {}, got {}".format(
+                    schema["max_ndim"], ndim
+                )
             )
-        )
 
     if isinstance(val, np.generic) and np.isscalar(val):
         val = val.item()
@@ -118,41 +57,165 @@ def _cast(val, schema):
     return val
 
 
-def _as_fitsrec(val):
+def _as_table(val, schema):
     """
-    Convert a numpy record into a FITS record if it is not one already.
+    Convert val to an astropy Table matching the schema's structured datatype.
+
+    Columns are matched and coerced to the schema even when val is already a Table.
+    Column units on FITS records are preserved when present.
+    QTable, Quantity, and angle columns are converted with a warning.
+    Other mixin columns are unsupported.
+    Masks are discarded with a warning; the underlying values are retained.
 
     Parameters
     ----------
-    val : numpy.ndarray
-        The numpy record to convert.
+    val : array-like
+        Input data: numpy structured array, list of tuples, or existing astropy Table.
+    schema : dict
+        The schema describing the table structure.
 
     Returns
     -------
-    fits.FITS_rec
-        The converted FITS record.
+    `~astropy.table.Table`
+        The data as a Table with columns matching the schema.
     """
+    allow_extra_columns = schema.get("allow_extra_columns", False)
+    schema_datatypes = schema["datatype"]
+
+    fits_columns = None
+    if isinstance(val, Table):
+        from_qtable = isinstance(val, QTable)
+        for column in val.itercols():
+            if isinstance(column, BaseColumn):
+                continue
+            unmasked = column.unmasked if isinstance(column, Masked) else column
+            if type(unmasked) not in (u.Quantity, Angle, Longitude, Latitude):
+                # check for columns that can't be supported by basic Table conversion
+                raise TypeError(
+                    f"Unsupported table mixin column {column.info.name!r} "
+                    f"of type {type(column).__name__}"
+                )
+            from_qtable = True
+        if from_qtable:
+            warnings.warn(
+                "QTable and quantity or angle columns are converted to ordinary Table "
+                "and Column objects; specialized behavior is not preserved.",
+                category=UserWarning,
+                stacklevel=2,
+            )
     if isinstance(val, fits.FITS_rec):
-        return val
-    else:
-        coldefs = fits.ColDefs(val)
-        uint = any(c._pseudo_unsigned_ints for c in coldefs)
-        if any(c.format == "L" for c in coldefs):
-            # Copy so we can modify the values to match what astropy expects.
-            fits_rec = fits.FITS_rec(val.copy())
-            for c in coldefs:
-                if c.format == "L":
-                    d = fits_rec[c.name]
-                    m = d.astype(bool)
-                    d[m] = ord("T")
-                    d[~m] = ord("F")
+        warnings.warn(
+            "Attempting to coerce FITS_rec to astropy Table. FITS_rec is not intended "
+            "to be a public-facing class, and conversions like this can sometimes expose "
+            "bugs, including silent data corruption.",
+            category=UserWarning,
+            stacklevel=2,
+        )
+        fits_columns = val.columns
+    # Lists have no column names or dtypes; infer their shapes before constructing a
+    # schema-typed Table below, rather than letting Table infer types from the rows.
+    if not isinstance(val, list):
+        val = Table(val)
+        if fits_columns is not None:
+            for fits_column, column in zip(fits_columns, val.itercols(), strict=True):
+                if fits_column.unit is not None:
+                    column.unit = u.Unit(fits_column.unit, parse_strict="silent")
+        if any(np.ma.isMaskedArray(column) for column in val.itercols()):
+            warnings.warn(
+                "Masked arrays are not supported; masks will be discarded.",
+                category=UserWarning,
+                stacklevel=2,
+            )
+            columns = [
+                Column(np.ma.getdata(column)) if np.ma.isMaskedArray(column) else column
+                for column in val.itercols()
+            ]
+            val = Table(columns, meta=val.meta, copy=False)
+
+    if isinstance(val, Table):
+        # match input column names to schema column names ignoring case
+        input_names = val.colnames
+        schema_names = ndarray.asdf_datatype_to_numpy_dtype(schema_datatypes).names
+        input_lower = [name.lower() for name in input_names]
+        schema_lower = [name.lower() for name in schema_names]
+        missing = set(schema_lower) - set(input_lower)
+        extra = set(input_lower) - set(schema_lower)
+        if missing or (extra and not allow_extra_columns):
+            raise ValueError(
+                f"Column names don't match schema. Schema has {missing}. Data has {extra}"
+            )
+        if len(set(input_lower)) != len(input_lower):
+            raise ValueError("Column names must be unique ignoring case")
+        input_by_name = dict(zip(input_lower, input_names, strict=True))
+
+    # Infer unspecified column shapes from the input.
+    if len(val):
+        schema_datatypes = copy.deepcopy(schema_datatypes)
+        if isinstance(val, Table):
+            columns = (val[input_by_name[name]] for name in schema_lower)
+            # Object columns can contain arrays whose shape differs from the column shape.
+            shapes = (
+                np.shape(column[0]) if column.dtype.kind == "O" else column.shape[1:]
+                for column in columns
+            )
         else:
-            fits_rec = fits.FITS_rec(val)
-        fits_rec._coldefs = coldefs
-        # FITS_rec needs to know if it should be operating in pseudo-unsigned-ints mode,
-        # otherwise it won't properly convert integer columns with TZEROn before saving.
-        fits_rec._uint = uint
-        return fits_rec
+            shapes = (np.shape(value) for value in val[0])
+        for t, shape in zip(schema_datatypes, shapes, strict=False):
+            if not isinstance(t, Mapping):
+                continue
+            val_ndim = len(shape)
+            if "ndim" in t and val_ndim != t["ndim"]:
+                raise ValueError(
+                    "Array has wrong number of dimensions. Expected {}, got {}".format(
+                        t["ndim"], val_ndim
+                    )
+                )
+            if "max_ndim" in t and val_ndim > t["max_ndim"]:
+                raise ValueError(
+                    "Array has wrong number of dimensions. Expected <= {}, got {}".format(
+                        t["max_ndim"], val_ndim
+                    )
+                )
+            if "shape" not in t:
+                t["shape"] = shape
+
+    dtype = ndarray.asdf_datatype_to_numpy_dtype(schema_datatypes)
+
+    if isinstance(val, list):
+        # Explicit columns also support empty lists and enforce schema shapes on assignment.
+        table = Table(
+            [
+                Column(name=name, dtype=dtype[name].base, shape=dtype[name].shape, length=len(val))
+                for name in dtype.names
+            ]
+        )
+        for index, row in enumerate(val):
+            table[index] = row
+        return table
+
+    for name in dtype.names:
+        # Make the column match the schema's expected shape and dtype
+        original_name = input_by_name[name.lower()]
+        column = val[original_name]
+        field_dtype = dtype[name]
+        if column.shape[1:] != field_dtype.shape:
+            # Match NumPy structured casting when a schema specifies a different shape.
+            source_dtype = np.dtype([("value", column.dtype, column.shape[1:])])
+            target_dtype = np.dtype([("value", field_dtype)])
+            source = np.empty(len(column), dtype=source_dtype)
+            source["value"] = column
+            data = source.astype(target_dtype)["value"]
+            column = column.copy(data=data)
+        elif column.dtype != field_dtype.base:
+            column = column.astype(field_dtype.base)
+        if column is not val[original_name]:
+            val.replace_column(original_name, column)
+        if original_name != name:
+            # Match the case of the schema column name
+            val.rename_column(original_name, name)
+
+    extra_names = [name for name in input_names if name.lower() not in schema_lower]
+    return val[list(dtype.names) + extra_names]
 
 
 def _get_schema_type(schema):
@@ -202,6 +265,8 @@ def _make_default_array(attr, schema, ctx):
         # so we need to convert to shape
         if isinstance(dtype, list):
             for dt in dtype:
+                if not isinstance(dt, Mapping):
+                    continue
                 ndim = dt.get("ndim", dt.get("max_ndim"))
                 if ndim is not None and "shape" not in dt:
                     dt["shape"] = tuple([0] * ndim)
@@ -251,13 +316,16 @@ def _make_default_array(attr, schema, ctx):
     array = np.empty(shape, dtype=dtype)
     if default is not None:
         if isinstance(default, list):
-            # support multi-valued defaults for when array is recarray
+            # support multi-valued defaults for input recarray or Table
             try:
                 default = np.array(tuple(default), dtype=dtype)
             except ValueError:
-                msg = f"Invalid default value {default} for recarray dtype {dtype}"
+                msg = f"Invalid default value {default} for table dtype {dtype}"
                 raise ValueError(msg) from None
         array[...] = default
+
+    if dtype.names is not None:
+        return Table(array)
     return array
 
 

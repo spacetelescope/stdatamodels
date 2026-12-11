@@ -14,12 +14,13 @@ from asdf import AsdfFile
 from asdf import schema as asdf_schema
 from asdf.tags.core import NDArrayType
 from astropy.io import fits
+from astropy.table import Table
 from astropy.time import Time
 
 from . import filetype, fits_support, properties, validate
 from . import schema as mschema
 from .history import HistoryList
-from .util import convert_fitsrec_to_array_in_tree, get_envar_as_boolean, remove_none_from_tree
+from .util import get_envar_as_boolean, remove_none_from_tree
 
 # This minimal schema creates metadata fields that
 # are accessed to be available by the core DataModel code.
@@ -70,7 +71,8 @@ class DataModel(properties.ObjectNode):
 
         Parameters
         ----------
-        init : str, tuple, `~astropy.io.fits.HDUList`, ndarray, dict, None
+        init : str, tuple, `~astropy.io.fits.HDUList`, ndarray, dict, \
+            `~astropy.table.Table`, None
 
             - None : Create a default data model with no shape.
 
@@ -85,7 +87,7 @@ class DataModel(properties.ObjectNode):
             - `~astropy.io.fits.HDUList` : Initialize from the given
               `~astropy.io.fits.HDUList`.
 
-            - A numpy array: Used to initialize the data array
+            - Table or numpy array: Used to initialize the data array
 
             - dict: The object model tree for the data model
 
@@ -189,7 +191,7 @@ class DataModel(properties.ObjectNode):
             # minimum version.
             asdffile._tree = init
 
-        elif isinstance(init, np.ndarray):
+        elif isinstance(init, np.ndarray | Table):
             asdffile = AsdfFile(ignore_unrecognized_tag=ignore_unrecognized_tag)
             is_array = True
 
@@ -637,12 +639,23 @@ class DataModel(properties.ObjectNode):
         """
         self.on_save(init)
         self.validate()  # required to trigger ValidationWarning
-        tree = convert_fitsrec_to_array_in_tree(self._instance)
         # Don't AsdfFile(tree) as this will cause a second validation of the tree
         # instead open an empty tree, then assign to the hidden '_tree'
         # This can be updated when asdf 4.0 is the minimum version.
         asdffile = AsdfFile()
-        asdffile._tree = tree
+
+        # FITS_rec should only exist here in the following scenario:
+        # a FITS file is created where the table is defined in the schema,
+        # which puts a link to the FITS table HDU into the embedded ASDF of the fits file.
+        # then it's loaded with a schema that does NOT define that table, and finally we call
+        # to_asdf. In this case we preserve the old behavior of shoving it into an array.
+        def normalize_fits_record(node):
+            if isinstance(node, fits.FITS_rec):
+                return fits_support._fits_rec_to_array(node)
+            return node
+
+        asdffile._tree = asdf.treeutil.walk_and_modify(self._instance, normalize_fits_record)
+
         asdffile.write_to(init, *args, **kwargs)
 
     def to_fits(self, init, *args, **kwargs):
@@ -678,6 +691,8 @@ class DataModel(properties.ObjectNode):
         primary_array_name = self.get_primary_array_name()
         if primary_array_name and getattr(self, primary_array_name, None) is not None:
             primary_array = getattr(self, primary_array_name)
+            if isinstance(primary_array, Table):
+                return (len(primary_array),)
             return primary_array.shape
         return None
 
@@ -870,7 +885,7 @@ class DataModel(properties.ObjectNode):
         If ``extra_fits`` is True it will also update from the extra_fits subtree.
         Attributes not meeting these criteria will be silently ignored.
         The ``update`` method skips a WCS object, if present.
-        The ``update`` method skips arrays.
+        The ``update`` method skips arrays and tables.
 
         Parameters
         ----------
@@ -915,7 +930,7 @@ class DataModel(properties.ObjectNode):
             mschema.walk_schema(d._schema, hdu_keywords_from_schema, hdu_keywords)
             source = d._instance
         else:
-            hdu_keywords = None  # no schema filter; copy all non-array leaves
+            hdu_keywords = None  # no schema filter; copy all non-array and non-table leaves
             source = d
 
         # Single-pass recursive walk: assign leaf values directly to self,
@@ -931,7 +946,7 @@ class DataModel(properties.ObjectNode):
             elif isinstance(node, list):
                 for i, val in enumerate(node):
                     assign_leaves(val, path + (i,))
-            elif not isinstance(node, np.ndarray):
+            elif not isinstance(node, (np.ndarray, Table)):
                 if path not in _PROTECTED_PATHS:
                     if hdu_keywords is None or path in hdu_keywords:
                         try:
@@ -968,8 +983,8 @@ class DataModel(properties.ObjectNode):
         Parameters
         ----------
         include_arrays : bool
-            If `True`, include arrays in the output.  If `False`, exclude
-            arrays.  Default is `True`.
+            If `True`, include arrays and tables in the output. If `False`,
+            exclude them. Default is `True`.
 
         Returns
         -------
@@ -990,7 +1005,7 @@ class DataModel(properties.ObjectNode):
             return {
                 key: convert_val(val)
                 for (key, val) in self.items()
-                if not isinstance(val, (np.ndarray, NDArrayType))
+                if not isinstance(val, (np.ndarray, NDArrayType, Table))
             }
 
     @property

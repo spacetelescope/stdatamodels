@@ -1,3 +1,4 @@
+import astropy.units as u
 import numpy as np
 import pytest
 from asdf import schema as mschema
@@ -90,16 +91,36 @@ def test_resave_duplication_bug(tmp_path):
         assert ff1["ASDF"].size == ff2["ASDF"].size
 
 
-def test_units_roundtrip(tmp_path):
-    m = SpecModel()
-    m.spec_table = m.get_default("spec_table")
-    m.spec_table.columns["WAVELENGTH"].unit = "nm"
+@pytest.mark.parametrize("unit", ["um", "micron", "m / s", "DN / s", "pixels"])
+def test_units_roundtrip(tmp_path, unit):
+    """Recognized and unrecognized units survive FITS loading and resaving."""
+    original = tmp_path / "original.fits"
+    resaved = tmp_path / "resaved.fits"
+    assigned_unit = "um" if unit == "pixels" else unit
+    with SpecModel() as model:
+        model.spec_table = model.get_default("spec_table")
+        model.spec_table.columns["WAVELENGTH"].unit = assigned_unit
+        assert model.spec_table.columns["WAVELENGTH"].unit.to_string() == assigned_unit
+        model.save(original)
+        assert model.spec_table.columns["WAVELENGTH"].unit.to_string() == assigned_unit
 
-    fn = tmp_path / "test1.fits"
-    m.save(fn)
+    with fits.open(original, mode="update") as hdulist:
+        if unit == "pixels":
+            hdulist["EXTRACT1D"].header["TUNIT1"] = unit
+        assert hdulist["EXTRACT1D"].header["TUNIT1"] == unit
 
-    m = datamodels.open(fn)
-    assert m.spec_table.columns["WAVELENGTH"].unit == "nm"
+    with datamodels.open(original) as model:
+        loaded_unit = model.spec_table.columns["WAVELENGTH"].unit
+        assert isinstance(loaded_unit, u.UnitBase)
+        if unit == "pixels":
+            assert isinstance(loaded_unit, u.UnrecognizedUnit)
+        assert str(loaded_unit) == unit
+        model.save(resaved)
+
+    with fits.open(resaved) as hdulist:
+        assert hdulist["EXTRACT1D"].header["TUNIT1"] == unit
+    with datamodels.open(resaved) as model:
+        assert str(model.spec_table.columns["WAVELENGTH"].unit) == unit
 
 
 def test_flatmodel_dqdef_roundtrip(tmp_path):

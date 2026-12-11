@@ -7,8 +7,10 @@ import numpy as np
 import pytest
 from asdf.exceptions import ValidationError
 from astropy.io import fits
+from astropy.table import Table
 
 import stdatamodels.jwst.datamodels as dm
+from stdatamodels import DataModel
 from stdatamodels.exceptions import ValidationWarning
 
 from .models import BasicModel, FitsModel, RequiredModel, ValidationModel
@@ -404,6 +406,68 @@ def test_ndarray_datatype_validation(tmp_path):
         ValidationError, match="Array datatype 'float64' is not compatible with 'float32'"
     ):
         m.save(file_path)
+
+
+def test_table_array_validation():
+    """Strict array validation accepts a nested table without changing it or its units."""
+    schema = {
+        "type": "object",
+        "properties": {
+            "group": {
+                "type": "object",
+                "properties": {
+                    "table": {
+                        "datatype": [
+                            {"name": "value", "datatype": "float32"},
+                            {"name": "vector", "datatype": "int16", "ndim": 1},
+                        ],
+                        "ndim": 1,
+                        "max_ndim": 1,
+                    }
+                },
+            }
+        },
+    }
+    table = Table({"value": np.array([1.5], dtype="f4"), "vector": np.array([[1, 2]], dtype="i2")})
+    table["value"].unit = "micron"
+
+    with DataModel(schema=schema, validate_arrays=True, strict_validation=True) as model:
+        model.group.table = table
+        stored = model.group.table
+        model.validate()
+        assert model.group.table is stored
+        assert isinstance(stored, Table)
+        assert str(stored["value"].unit) == "micron"
+        np.testing.assert_array_equal(stored["vector"], [[1, 2]])
+
+
+@pytest.mark.parametrize(
+    ("table_schema", "match"),
+    [
+        ({"datatype": [{"name": "value", "datatype": "int16"}]}, "not compatible"),
+        (
+            {"datatype": [{"name": "value", "datatype": "float32", "ndim": 1}]},
+            "Wrong number of dimensions in field 0",
+        ),
+        ({"datatype": [{"name": "value", "datatype": "float32"}], "ndim": 2}, "Expected 2, got 1"),
+        (
+            {"datatype": [{"name": "value", "datatype": "float32"}], "max_ndim": 0},
+            "Expected max of 0, got 1",
+        ),
+    ],
+)
+def test_table_array_validation_rejects_invalid_data(table_schema, match):
+    """Array validation rejects invalid table datatypes and dimensions without mutation."""
+    schema = {
+        "type": "object",
+        "properties": {"group": {"type": "object", "properties": {"table": table_schema}}},
+    }
+    table = Table({"value": np.array([1.5], dtype="f4")})
+    with DataModel(schema=schema, validate_arrays=True, strict_validation=True) as model:
+        model.instance["group"] = {"table": table}
+        with pytest.raises(ValidationError, match=match):
+            model.validate()
+        assert model.instance["group"]["table"] is table
 
 
 def test_validation_memory_leak():

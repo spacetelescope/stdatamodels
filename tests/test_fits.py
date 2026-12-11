@@ -3,12 +3,14 @@ import re
 import asdf.schema
 import numpy as np
 import pytest
+from asdf.exceptions import ValidationError
 from astropy.io import fits
+from astropy.table import Table
 from numpy.testing import assert_allclose, assert_array_equal
 
 from stdatamodels import DataModel, fits_support
 
-from .models import FitsModel, PureFitsModel
+from .models import FitsModel, PureFitsModel, TableModel
 
 
 def records_equal(a, b):
@@ -26,16 +28,12 @@ def records_equal(a, b):
 
 def test_from_new_hdulist():
     with pytest.raises(AttributeError):
-        from astropy.io import fits
-
         hdulist = fits.HDUList()
         with FitsModel(hdulist) as dm:
             dm.foo  # noqa: B018
 
 
 def test_from_new_hdulist2():
-    from astropy.io import fits
-
     hdulist = fits.HDUList()
     data = np.empty((50, 50), dtype=np.float32)
     primary = fits.PrimaryHDU()
@@ -49,8 +47,6 @@ def test_from_new_hdulist2():
 
 
 def test_setting_arrays_on_fits():
-    from astropy.io import fits
-
     hdulist = fits.HDUList()
     data = np.empty((50, 50), dtype=np.float32)
     primary = fits.PrimaryHDU()
@@ -96,6 +92,135 @@ def test_extra_fits(tmp_path):
 
     with DataModel(file_path2) as dm:
         assert any(h for h in dm.extra_fits.PRIMARY.header if h == ["FOO", "BAR", ""])
+
+
+def test_extra_fits_unsigned_table_roundtrip(tmp_path):
+    """Test that unsigned int tables are preserved properly in extra_fits."""
+    original = tmp_path / "original.fits"
+    resaved = tmp_path / "resaved.fits"
+    values = np.array([0, 1, 2**31, 2**32 - 1], dtype=np.uint32)
+    table = np.empty(len(values), dtype=[("VALUE", np.uint32)])
+    table["VALUE"] = values
+
+    with fits.HDUList([fits.PrimaryHDU(), fits.BinTableHDU(table, name="EXTRA")]) as hdulist:
+        hdulist.writeto(original)
+
+    with fits.open(original) as hdulist:
+        assert_array_equal(hdulist["EXTRA"].data["VALUE"], values)
+
+    with DataModel(original) as model:
+        assert_array_equal(model.instance["extra_fits"]["EXTRA"]["data"]["VALUE"], values)
+        model.save(resaved)
+
+    with fits.open(resaved) as hdulist:
+        assert_array_equal(hdulist["EXTRA"].data["VALUE"], values)
+
+
+@pytest.mark.parametrize("extension", ["fits", "asdf"])
+@pytest.mark.parametrize(
+    ("unit", "assigned_unit", "asdf_unit"),
+    [
+        (None, None, None),
+        ("um", "um", "um"),
+        ("Celsius", "deg_C", "deg_C"),
+        ("micron", "micron", "um"),
+        ("m / s", "m / s", "m / s"),
+        ("DN / s", "DN / s", "DN / s"),
+        ("pixels", "pixels", "pixels"),
+    ],
+)
+def test_assign_fits_rec_with_unsigned_column(tmp_path, extension, unit, assigned_unit, asdf_unit):
+    """
+    Preserve unsigned values and units when assigning a FITS_rec directly.
+
+    A previous version would naively convert FITS_rec to np array,
+    which exposes the unsigned int bug.
+    """
+    original = tmp_path / "original.fits"
+    output = tmp_path / f"assigned.{extension}"
+    values = np.array([0, 1, 2**15, 2**16 - 1], dtype=np.uint16)
+
+    with TableModel((len(values),)) as model:
+        model.table["uint16_column"][:] = values
+        model.save(original)
+
+    with fits.open(original, mode="update") as hdulist:
+        column_index = hdulist["TABLE"].columns.names.index("uint16_column") + 1
+        if unit is not None:
+            hdulist["TABLE"].header[f"TUNIT{column_index}"] = unit
+
+    with fits.open(original) as hdulist, TableModel() as model:
+        record = hdulist["TABLE"].data
+        assert_array_equal(record["uint16_column"], values)
+        assert record.columns["uint16_column"].unit == unit
+        with pytest.warns(UserWarning, match="Attempting to coerce FITS_rec to astropy Table"):
+            model.table = record
+        assert isinstance(model.table, Table)
+        assert_array_equal(model.table["uint16_column"], values)
+        actual_unit = model.table["uint16_column"].unit
+        assert (str(actual_unit) if actual_unit is not None else None) == assigned_unit
+        assert model.table["int16_column"].unit is None
+        model.save(output)
+
+    with TableModel(output) as model:
+        assert_array_equal(model.table["uint16_column"], values)
+        actual_unit = model.table["uint16_column"].unit
+        loaded_unit = assigned_unit if extension == "fits" else asdf_unit
+        assert (str(actual_unit) if actual_unit is not None else None) == loaded_unit
+
+    if extension == "fits":
+        with fits.open(output) as hdulist:
+            assert hdulist["TABLE"].header.get(f"TUNIT{column_index}") == assigned_unit
+
+
+def test_assign_fits_rec_units_with_reordered_and_extra_columns(tmp_path):
+    """FITS record units follow their columns through reordering and casting."""
+    schema = {
+        "type": "object",
+        "properties": {
+            "table": {
+                "allow_extra_columns": True,
+                "datatype": [
+                    {"name": "value", "datatype": "uint32"},
+                    {"name": "wavelength", "datatype": "float32"},
+                ],
+            }
+        },
+    }
+    data = np.array(
+        [(1.5, 65535, 3.0)],
+        dtype=[("Wavelength", "f8"), ("VALUE", "u2"), ("EXTRA", "f4")],
+    )
+    hdu = fits.BinTableHDU(data, name="TABLE")
+    for index, unit in enumerate(("micron", "pixels", "DN / s"), start=1):
+        hdu.header[f"TUNIT{index}"] = unit
+    path = tmp_path / "input.fits"
+    fits.HDUList([fits.PrimaryHDU(), hdu]).writeto(path)
+
+    with fits.open(path) as hdulist, DataModel(schema=schema) as model:
+        with pytest.warns(UserWarning, match="Attempting to coerce FITS_rec to astropy Table"):
+            model.table = hdulist["TABLE"].data
+        assert model.table.colnames == ["value", "wavelength", "EXTRA"]
+        assert_array_equal(model.table["value"], [65535])
+        assert str(model.table["value"].unit) == "pixels"
+        assert str(model.table["wavelength"].unit) == "micron"
+        assert str(model.table["EXTRA"].unit) == "DN / s"
+
+
+def test_assign_fits_rec_without_column_definitions():
+    """A FITS record without column definitions can be assigned without units."""
+    schema = {
+        "type": "object",
+        "properties": {"table": {"datatype": [{"name": "value", "datatype": "int32"}]}},
+    }
+    record = fits.FITS_rec(np.array([(1,), (2,)], dtype=[("value", "i4")]))
+    assert record.columns is None
+
+    with DataModel(schema=schema) as model:
+        with pytest.warns(UserWarning, match="Attempting to coerce FITS_rec to astropy Table"):
+            model.table = record
+        assert_array_equal(model.table["value"], [1, 2])
+        assert model.table["value"].unit is None
 
 
 def test_asdf_extension_data_is_view(tmp_path):
@@ -153,8 +278,6 @@ def test_fits_comments(tmp_path):
         dm.table = dm.get_default("table")
         dm.save(file_path)
 
-    from astropy.io import fits
-
     with fits.open(file_path, memmap=False) as hdulist:
         assert any(
             c
@@ -164,13 +287,80 @@ def test_fits_comments(tmp_path):
         assert any(c for c in hdulist["TABLE"].header.cards if c.comment == "Table comment")
 
 
+@pytest.mark.parametrize("cached", [False, True])
+@pytest.mark.parametrize("existing_type", [fits.ImageHDU, fits.BinTableHDU])
+def test_replace_hdu_with_table(cached, existing_type):
+    """Table replacement preserves header cards and units with or without a cache."""
+    existing = existing_type(name="TABLE")
+    existing.header["OBSERVER"] = ("Jane", "Observer name")
+    existing.header.append(("COMMENT", "first"))
+    existing.header.append(("COMMENT", "second"))
+    table = Table({"value": np.array([1.0], dtype="f4")})
+    table["value"].unit = "micron"
+    cache = {("TABLE", 1): existing} if cached else None
+
+    with fits.HDUList([fits.PrimaryHDU(), existing]) as hdulist:
+        result = fits_support._get_or_make_hdu(
+            hdulist, "TABLE", index=0, hdu_type=fits.BinTableHDU, value=table, _cache=cache
+        )
+        assert hdulist["TABLE"] is result
+        assert len(hdulist) == 2
+        assert result.header["OBSERVER"] == "Jane"
+        assert result.header.comments["OBSERVER"] == "Observer name"
+        assert list(result.header["COMMENT"]) == ["first", "second"]
+        assert result.header["TUNIT1"] == "micron"
+        assert str(table["value"].unit) == "micron"
+        assert_array_equal(result.data["value"], [1.0])
+        if cached:
+            assert cache[("TABLE", 1)] is result
+
+
+def test_cached_hdu_type_replacement():
+    """Replacing a cached HDU updates the cache for subsequent lookups."""
+    existing = fits.ImageHDU(name="TABLE")
+    cache = {("TABLE", 1): existing}
+    with fits.HDUList([fits.PrimaryHDU(), existing]) as hdulist:
+        result = fits_support._get_or_make_hdu(
+            hdulist, "TABLE", index=0, hdu_type=fits.BinTableHDU, _cache=cache
+        )
+        assert (
+            fits_support._get_or_make_hdu(
+                hdulist, "TABLE", index=0, hdu_type=fits.BinTableHDU, _cache=cache
+            )
+            is result
+        )
+        assert hdulist["TABLE"] is result
+
+
+def test_table_replaces_preexisting_hdu():
+    """The FITS writer finds a pre-existing HDU when initializing its cache."""
+    existing = fits.ImageHDU(name="TABLE")
+    existing.header["OBSERVER"] = "Jane"
+    table = Table({"value": np.array([1.0], dtype="f4")})
+    schema = {
+        "type": "object",
+        "properties": {
+            "table": {
+                "fits_hdu": "TABLE",
+                "datatype": [{"name": "value", "datatype": "float32"}],
+                "ndim": 1,
+            }
+        },
+    }
+
+    with fits.HDUList([fits.PrimaryHDU(), existing]) as hdulist:
+        fits_support.to_fits({"table": table}, schema, hdulist=hdulist)
+        assert len([hdu for hdu in hdulist if hdu.name == "TABLE"]) == 1
+        assert isinstance(hdulist["TABLE"], fits.BinTableHDU)
+        assert hdulist["TABLE"].header["OBSERVER"] == "Jane"
+        assert_array_equal(hdulist["TABLE"].data["value"], [1.0])
+
+
 def test_metadata_doesnt_override(tmp_path):
     file_path = tmp_path / "test.fits"
 
     with FitsModel() as dm:
         dm.save(file_path)
-
-    from astropy.io import fits
 
     with fits.open(file_path, mode="update", memmap=False) as hdulist:
         hdulist[0].header["ORIGIN"] = "UNDER THE COUCH"
@@ -252,8 +442,6 @@ def test_table_with_metadata(tmp_path):
         datamodel.meta.fluxinfo.exposure = "Exposure info"
         datamodel.save(file_path, overwrite=True)
         del datamodel
-
-    from astropy.io import fits
 
     with fits.open(file_path, memmap=False) as hdulist:
         assert len(hdulist) == 3
@@ -343,8 +531,38 @@ def test_replace_table(tmp_path):
         assert hdulist[1].header["TFORM2"] == "D"
 
 
-def test_table_with_unsigned_int(tmp_path):
-    file_path = tmp_path / "test.fits"
+@pytest.mark.parametrize("initialization", ["dict", "instance"])
+@pytest.mark.parametrize(
+    ("keyword", "limit", "message"),
+    [("ndim", 2, "Expected 2, got 1"), ("max_ndim", 0, "Expected max of 0, got 1")],
+)
+def test_table_fits_save_rejects_invalid_table_dimensions(
+    tmp_path, initialization, keyword, limit, message
+):
+    """FITS saving rejects invalid table dimensions when assignment is bypassed."""
+    schema = {
+        "type": "object",
+        "properties": {
+            "meta": {"type": "object", "properties": {}},
+            "table": {
+                "fits_hdu": "TABLE",
+                "datatype": [{"name": "vector", "datatype": "float32", "shape": [2]}],
+                keyword: limit,
+            },
+        },
+    }
+    table = Table({"vector": np.array([[1.0, 2.0]], dtype="f4")})
+    initial = {"meta": {}, "table": table} if initialization == "dict" else None
+    with DataModel(initial, schema=schema, validate_arrays=False) as model:
+        if initialization == "instance":
+            model.instance["table"] = table
+        with pytest.raises(ValidationError, match=message):
+            model.save(tmp_path / "invalid.fits")
+
+
+@pytest.mark.parametrize("ext", ["fits", "asdf"])
+def test_table_with_unsigned_int(tmp_path, ext):
+    file_path = tmp_path / f"test.{ext}"
 
     schema = {
         "title": "Test data model",
@@ -380,16 +598,11 @@ def test_table_with_unsigned_int(tmp_path):
         )
 
         def assert_table_correct(model):
-            for idx, (col_name, col_data) in enumerate(
-                [("float64_col", float64_arr), ("uint32_col", uint32_arr)]
-            ):
-                # The table dtype and field dtype are stored separately, and may not
-                # necessarily agree.
-                assert np.can_cast(model.test_table.dtype[idx], col_data.dtype, "equiv")
-                assert np.can_cast(model.test_table.field(col_name).dtype, col_data.dtype, "equiv")
-                assert np.array_equal(model.test_table.field(col_name), col_data)
+            for col_name, col_data in [("FLOAT64_COL", float64_arr), ("UINT32_COL", uint32_arr)]:
+                assert np.can_cast(model.test_table[col_name].dtype, col_data.dtype, "equiv")
+                assert np.array_equal(model.test_table[col_name], col_data)
 
-        # The datamodel casts our array to FITS_rec on assignment, so here we're
+        # The datamodel casts our array to astropy Table on assignment, so here we're
         # checking that the data survived the casting.
         dm.test_table = test_table
         assert_table_correct(dm)
@@ -403,6 +616,20 @@ def test_table_with_unsigned_int(tmp_path):
     # the appropriate uint32 values).
     with DataModel(file_path, schema=schema) as dm2:
         assert_table_correct(dm2)
+
+
+def test_table_invalid_values_roundtrip_without_masking(tmp_path):
+    """Astropy Table default is to turn any array with NaNs into MaskedColumn, but we don't want that."""
+    file_path = tmp_path / "invalid_values.fits"
+    values = np.array([1.0, np.nan, np.inf, -np.inf])
+
+    with TableModel((len(values),)) as model:
+        model.table["float32_column"][:] = values
+        model.save(file_path)
+
+    with TableModel(file_path) as model:
+        assert not np.ma.isMaskedArray(model.table["float32_column"])
+        assert_array_equal(model.table["float32_column"], values)
 
 
 def test_metadata_from_fits(tmp_path):
@@ -560,7 +787,9 @@ def test_resave_duplication_bug(tmp_path):
         assert ff1["ASDF"].size == ff2["ASDF"].size
 
 
-def test_table_linking(tmp_path):
+@pytest.mark.parametrize("dimension", [None, "ndim", "max_ndim", "both"])
+def test_table_linking(tmp_path, dimension):
+    """Table HDUs remain linked with and without valid dimension constraints."""
     file_path = tmp_path / "test.fits"
 
     schema = {
@@ -575,50 +804,83 @@ def test_table_linking(tmp_path):
                 "datatype": [
                     {"name": "A_COL", "datatype": "uint8"},
                     {"name": "B_COL", "datatype": "uint8"},
+                    {"name": "vector", "datatype": "float32", "shape": [2]},
                 ],
             },
         },
     }
+    if dimension == "both":
+        schema["properties"]["test_table"].update(ndim=1, max_ndim=1)
+    elif dimension is not None:
+        schema["properties"]["test_table"][dimension] = 1
 
     with DataModel(schema=schema) as dm:
-        test_array = np.array([(1, 2), (3, 4)], dtype=[("A_COL", "i1"), ("B_COL", "i1")])
-
-        # assigning to the model will convert the array to a FITS_rec
+        test_array = np.array(
+            [(1, 2, [1.0, 2.0]), (3, 4, [3.0, 4.0])],
+            dtype=[("A_COL", "i1"), ("B_COL", "i1"), ("vector", "f4", (2,))],
+        )
         dm.test_table = test_array
-        assert isinstance(dm.test_table, fits.FITS_rec)
-
-        # save the model (with the table)
+        assert isinstance(dm.test_table, Table)
         dm.save(file_path)
+        paths = [file_path]
+        if dimension == "both":
+            path_from_dict = tmp_path / "from_dict.fits"
+            with DataModel(
+                {"meta": {}, "test_table": dm.test_table}, schema=schema, validate_arrays=False
+            ) as model:
+                model.save(path_from_dict)
+            paths.append(path_from_dict)
 
-    # open the model and confirm that the table was linked to an hdu
-    with fits.open(file_path) as ff:
-        # read the bytes for the embedded ASDF content
-        asdf_bytes = ff["ASDF"].data.tobytes()
+    for path in paths:
+        with fits.open(path) as ff:
+            assert len([hdu for hdu in ff if hdu.name == "TESTTABL"]) == 1
+            assert_array_equal(ff["TESTTABL"].data["A_COL"], [1, 3])
+            assert_array_equal(ff["TESTTABL"].data["B_COL"], [2, 4])
+            assert_array_equal(ff["TESTTABL"].data["vector"], [[1.0, 2.0], [3.0, 4.0]])
+            asdf_bytes = ff["ASDF"].data.tobytes()
+            tree_string = asdf_bytes.split(b"...")[0].decode("ascii")
+            unlinked_arrays = re.findall(r"source:\s+[^f]", tree_string)
+            assert not len(unlinked_arrays), unlinked_arrays
 
-        # get only the bytes for the tree (not blocks) by splitting
-        # on the yaml end document marker '...'
-        # on the first block magic sequence
-        tree_string = asdf_bytes.split(b"...")[0].decode("ascii")
-        unlinked_arrays = re.findall(r"source:\s+[^f]", tree_string)
-        assert not len(unlinked_arrays), unlinked_arrays
 
-
-def test_fitsrec_for_non_schema_data(tmp_path):
-    # make a file where some non-schema data is linked between
-    # the asdf extension and another hdu. This simulates an old
-    # file where this condition might occur (perhaps after a schema
+def test_table_for_non_schema_data(tmp_path):
+    """A structured array absent from the schema can be saved to FITS."""
+    # make a file where some non-schema data is in the tree (not in the schema).
+    # This simulates an old file where this condition might occur (perhaps after a schema
     # update).
     m = DataModel()
-    m._instance["sneaky_table"] = fits.FITS_rec(
-        np.array(
-            [
-                ("a", 1),
-            ],
-            dtype=[("foo", "S3"), ("bar", "f4")],
-        )
+    m._instance["sneaky_table"] = np.array(
+        [
+            ("a", 1),
+        ],
+        dtype=[("foo", "S3"), ("bar", "f4")],
     )
     fn = tmp_path / "test.fits"
     m.save(fn)
+
+
+def test_legacy_fits_linked_table_roundtrip(tmp_path):
+    """Legacy linked tables preserve unsigned values in the tree and extra_fits."""
+    original = tmp_path / "original.fits"
+    resaved = tmp_path / "resaved.fits"
+    values = np.array([0, 1, 2**15, 2**16 - 1], dtype=np.uint16)
+
+    # create table with uint values, save it somewhere schema-defined for this model
+    with TableModel((len(values),)) as model:
+        model.table["uint16_column"][:] = values
+        model.save(original)
+
+    # model type is coerced to something where `table` isn't defined, even though
+    # it's already in the asdf tree. This leads to a different load path,
+    # where `fits_support._normalize_arrays` can be called directly on FITS_rec
+    with DataModel(original) as model:
+        assert isinstance(model.instance["table"], fits.FITS_rec)
+        assert_array_equal(model.instance["table"]["uint16_column"], values)
+        model.save(resaved)
+
+    with DataModel(resaved) as model:
+        assert_array_equal(model.instance["table"]["uint16_column"], values)
+        assert_array_equal(model.instance["extra_fits"]["TABLE"]["data"]["uint16_column"], values)
 
 
 def test_simple_array(tmp_path):
