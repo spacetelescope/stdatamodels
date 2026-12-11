@@ -472,3 +472,45 @@ def test_validate_on_read(tmp_path, ext):
         FitsModel(fn)
     with pytest.raises(asdf.exceptions.ValidationError):
         dm.open(fn)
+
+
+@pytest.mark.parametrize("ext", ["asdf", "fits"])
+def test_custom_validate_on_save(tmp_path, ext):
+    """
+    Regression test for #863: custom subclass validate() methods must run
+    when saving to both ASDF and FITS files.
+    """
+    called = []
+
+    class CustomValidateModel(FitsModel):
+        def validate(self):
+            called.append(True)
+            super().validate()
+
+    model = CustomValidateModel()
+    model.save(tmp_path / f"test.{ext}")
+    assert called == [True]
+
+
+@pytest.mark.parametrize("ext", ["asdf", "fits"])
+def test_validate_warning_on_save(tmp_path, ext):
+    """
+    Validation warnings/errors raised by custom validate() should trigger
+    consistently on both to_asdf() and to_fits().
+    """
+
+    class WarningValidateModel(FitsModel):
+        def validate(self):
+            super().validate()
+            if self._strict_validation:
+                raise ValidationError("custom validation issue")
+            warnings.warn("custom validation issue", ValidationWarning, stacklevel=2)
+
+    model = WarningValidateModel()
+    with pytest.warns(ValidationWarning, match="custom validation issue"):
+        model.save(tmp_path / f"test.{ext}")
+
+    strict_model = WarningValidateModel(strict_validation=True)
+    with pytest.raises(ValidationError, match="custom validation issue"):
+        strict_model.save(tmp_path / f"strict.{ext}")
+    assert not (tmp_path / f"strict.{ext}").exists()

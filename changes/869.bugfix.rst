@@ -1,0 +1,2 @@
+Call ``self.validate()`` during ``DataModel.to_fits()`` so custom subclass
+validation runs consistently when saving to FITS as well as ASDF.

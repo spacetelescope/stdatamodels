@@ -661,6 +661,7 @@ class DataModel(properties.ObjectNode):
         self.on_save(init)
 
         hdulist = fits_support.to_fits(self._instance, self._schema)
+        self.validate()
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore", message="Card is too long")
             if self._no_asdf_extension:

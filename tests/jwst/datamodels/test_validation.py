@@ -8,7 +8,7 @@ from astropy import time
 from gwcs.examples import gwcs_2d_shift_scale
 
 from stdatamodels.exceptions import ValidationWarning
-from stdatamodels.jwst.datamodels import JwstDataModel
+from stdatamodels.jwst.datamodels import JwstDataModel, ReferenceFileModel
 
 
 def test_strict_validation_enum():
@@ -86,3 +86,12 @@ def test_wcs_validation_on_save(tmp_path, ext, value, error, strict):
         dm.meta.instance["wcs"] = value
         with ctx:
             dm.save(fn)
+
+
+@pytest.mark.parametrize("ext", ["fits", "asdf"])
+def test_reference_file_validate_on_save(tmp_path, ext):
+    """Regression test for #863: ReferenceFileModel.validate() runs on both FITS and ASDF save."""
+    fn = tmp_path / f"ref.{ext}"
+    with ReferenceFileModel() as model:
+        with pytest.warns(ValidationWarning, match="Model.meta is missing values"):
+            model.save(fn)
