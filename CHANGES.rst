@@ -1,3 +1,14 @@
+6.1.1 (2026-12-10)
+==================
+
+Schema Changes
+--------------
+
+- Add a ``reference_pixel`` list to NIRCam specwcs models, for DHS mode
+  support. (`#854
+  <https://github.com/spacetelescope/stdatamodels/issues/854>`_)
+
+
 6.1.0 (2026-12-02)
 ==================
 
