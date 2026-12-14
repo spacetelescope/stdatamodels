@@ -19,6 +19,16 @@ allOf:
           type: integer
           fits_keyword: NOMYSTRT
           fits_hdu: MASK
+        xend:
+          title: Ending x-coordinate of dispersed frame
+          type: integer
+          fits_keyword: NOMXEND
+          fits_hdu: MASK
+        yend:
+          title: Ending y-coordinate of dispersed frame
+          type: integer
+          fits_keyword: NOMYEND
+          fits_hdu: MASK
         xsize:
           title: Size of dispersed frame in x-direction
           type: integer
@@ -29,10 +39,10 @@ allOf:
           type: integer
           fits_keyword: NOMYDIM
           fits_hdu: MASK
-    data:
+    mask:
       title: The POM+optics mask, 1 where good
       fits_hdu: MASK
-      default: 0.0
+      default: 0
       ndim: 2
       datatype: int32
     throughputs:
