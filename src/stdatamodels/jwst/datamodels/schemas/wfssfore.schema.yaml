@@ -3,7 +3,7 @@
 $schema: "http://stsci.edu/schemas/asdf/asdf-schema-1.1.0"
 id: "http://stsci.edu/schemas/jwst_datamodel/wfssfore.schema"
 allOf:
-- $ref: core.schema
+- $ref: referencefile.schema
 - type: object
   properties:
     meta:
