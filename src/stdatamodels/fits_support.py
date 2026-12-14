@@ -192,6 +192,9 @@ def _make_hdu(hdulist, hdu_name, index=None, hdu_type=None, value=None):
             None if column.unit is None else str(column.unit) for column in value.itercols()
         ]
         value = value.copy(copy_data=False)
+        # Let the HDU generate these cards with their default comments.
+        value.meta.pop("EXTNAME", None)
+        value.meta.pop("EXTVER", None)
         for column in value.itercols():
             column.unit = None
 

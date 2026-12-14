@@ -288,6 +288,30 @@ def test_fits_comments(tmp_path):
         assert any(c for c in hdulist["TABLE"].header.cards if c.comment == "Table comment")
 
 
+def test_table_extension_comments_roundtrip(tmp_path):
+    """Reloaded table metadata does not erase default extension-card comments."""
+    original = tmp_path / "original.fits"
+    output = tmp_path / "resaved.fits"
+    with TableModel((1,)) as model:
+        model.save(original)
+
+    with TableModel(original) as model:
+        table = model.table
+        assert table.meta["EXTNAME"] == "TABLE"
+        assert table.meta["EXTVER"] == 1
+        model.save(output)
+        assert table.meta["EXTNAME"] == "TABLE"
+        assert table.meta["EXTVER"] == 1
+
+    with fits.open(original) as before, fits.open(output) as after:
+        for keyword in ("EXTNAME", "EXTVER"):
+            assert before["TABLE"].header.comments[keyword]
+            assert after["TABLE"].header[keyword] == before["TABLE"].header[keyword]
+            assert (
+                after["TABLE"].header.comments[keyword] == before["TABLE"].header.comments[keyword]
+            )
+
+
 @pytest.mark.parametrize("cached", [False, True])
 @pytest.mark.parametrize("existing_type", [fits.ImageHDU, fits.BinTableHDU])
 def test_replace_hdu_with_table(cached, existing_type):
