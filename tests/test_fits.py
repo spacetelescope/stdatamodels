@@ -127,6 +127,7 @@ def test_extra_fits_unsigned_table_roundtrip(tmp_path):
         ("m / s", "m / s", "m / s"),
         ("DN / s", "DN / s", "DN / s"),
         ("pixels", "pixels", "pixels"),
+        ("MJy^2/sr^2", "MJy2 / sr2", "MJy2 / sr2"),
     ],
 )
 def test_assign_fits_rec_with_unsigned_column(tmp_path, extension, unit, assigned_unit, asdf_unit):
