@@ -11,8 +11,8 @@ classifiers = [
 dependencies = [
   "asdf>=4.0.0",
   "asdf-transform-schemas>=0.6.0",
-  "asdf-astropy>=0.8.0",
-  "numpy>=1.25",
+  "asdf-astropy>=0.11.0",
+  "numpy>=1.26.4",
   "astropy>=6.1",
   "gwcs>=0.26.1",
 ]
