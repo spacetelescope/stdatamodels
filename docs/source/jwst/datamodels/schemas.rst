@@ -133,14 +133,15 @@ Or, for fixed-length strings, an array ``[ascii, XX]`` where
 (Datatypes whose size depend on the platform are not supported
 since this would make files less portable).
 
-- **table**: ``datatype`` should be a list of dictionaries.  Each
-  element in the list defines a column and has the following keys:
+- **table**: ``datatype`` is a list defining the columns. Each element
+  can be a datatype string or a dictionary with the following keys:
 
   - ``datatype``: A string to select the type of the column.
     This is the same as the ``datatype`` for an array (as
     described above).
 
-  - ``name`` (optional): An optional name for the column.
+  - ``name`` (optional): A name for the column. Unnamed columns receive
+    generated names such as ``f0`` and ``f1``.
 
   - ``shape`` (optional): The shape of the data in the column.
     May be either an integer (for a single-dimensional shape),

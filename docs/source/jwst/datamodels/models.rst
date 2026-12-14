@@ -213,6 +213,29 @@ of these arrays.  ``numpy`` is used explicitly to create these arrays in some
 cases (e.g., when a default value is needed).  The ``data`` and ``err`` arrays
 are a floating point type, and the data quality arrays are an integer type.
 
+Table data
+----------
+
+Some datamodels also contain table data.  For example, `~stdatamodels.jwst.datamodels.SpecModel`
+has most of its science data inside the ``.spec_table`` attribute.
+Tables are represented as `~astropy.table.Table`, and units are supported via
+``my_table["column_name"].unit``.
+Setting a table-type attribute with `~numpy.recarray` is supported
+and will convert the recarray to ``Table``.
+
+When a masked array or a table with masked columns is assigned to a
+table, a warning is emitted and the masks are discarded.
+The underlying values, not the fill values, are retained.
+
+When a `~astropy.table.QTable` or a table with standard ``Quantity``
+columns is assigned to a table,
+a warning is emitted and those objects are converted to ordinary `~astropy.table.Table` and
+`~astropy.table.Column` objects. Their specialized behavior is not retained. Other
+`~astropy.table.Table` mixin columns such as `~astropy.coordinates.SkyCoord`,
+`~astropy.coordinates.EarthLocation`, and certain `~astropy.units.Quantity` subclasses
+are not supported and attempting to assign a table containing these to a model
+will raise an exception.
+
 Metadata
 --------
 Metadata information associated with a data model is accessed through

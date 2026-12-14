@@ -4,15 +4,16 @@ import warnings
 
 import numpy as np
 from asdf import schema as asdf_schema
-from asdf import yamlutil
+from asdf import treeutil, yamlutil
 from asdf.exceptions import ValidationError
 from asdf.schema import YAML_VALIDATORS
 from asdf.tags.core import ndarray
 from asdf.util import HashableDict
+from astropy.table import Table
 
 from stdatamodels.exceptions import ValidationWarning
 
-from .util import convert_fitsrec_to_array_in_tree, remove_none_from_tree
+from .util import remove_none_from_tree
 
 # always show validation warnings unless another filter was added that
 # matches these warnings (by passing append=True)
@@ -94,7 +95,7 @@ def _validate_datatype(validator, schema_datatype, instance, schema):
             instance_datatype, _ = ndarray.numpy_dtype_to_asdf_datatype(array.dtype)
         else:
             yield ValidationError("Not an array")
-    elif isinstance(instance, (np.ndarray, ndarray.NDArrayType)):
+    elif isinstance(instance, (np.ndarray, ndarray.NDArrayType, Table)):
         instance_datatype, _ = ndarray.numpy_dtype_to_asdf_datatype(instance.dtype)
     else:
         yield ValidationError("Not an array")
@@ -175,6 +176,10 @@ _VALIDATORS["max_ndim"] = ndarray.validate_max_ndim
 _PLAIN_SCALAR_TYPES = (str, int, float, bool, np.generic)
 
 
+def _table_to_array(node):
+    return node.as_array() if isinstance(node, Table) else node
+
+
 def _check_value(value, schema, ctx):
     """
     Perform the actual validation.
@@ -200,7 +205,9 @@ def _check_value(value, schema, ctx):
         # converting to tagged tree, so that we don't have to descend
         # unnecessarily into nodes for custom types.
         value = remove_none_from_tree(value)
-        value = convert_fitsrec_to_array_in_tree(value)
+        if ctx._validate_arrays:
+            # Array validators understand tagged ndarrays, but not tagged tables.
+            value = treeutil.walk_and_modify(value, _table_to_array)
         # without this "write_context" asdf will queue up blocks for writing
         # which will hold onto arrays after they have been overwritten
         with ctx._asdf._blocks.write_context(None):

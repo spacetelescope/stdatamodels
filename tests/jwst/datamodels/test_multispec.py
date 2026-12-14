@@ -86,17 +86,17 @@ def test_legacy_wfss_multispec(tmp_path):
             for spec in model.spec:
                 tab = spec.spec_table
                 for name in new_colnames:
-                    assert name in tab.columns.names
+                    assert name in tab.colnames
                     assert tab[name].shape == (N_SOURCES, N_WAVELENGTHS)
                     assert np.all(np.isnan(tab[name]))  # new columns are filled with NaNs
 
                 # check the indices are correct
-                flux_idx = tab.columns.names.index("FLUX")
-                sb_idx = tab.columns.names.index("SURF_BRIGHT")
-                assert tab.columns.names[flux_idx + 1] == "CONTAM"
-                assert tab.columns.names[flux_idx + 2] == "CONTAMCORR_FLUX"
-                assert tab.columns.names[sb_idx + 1] == "CONTAMSB"
-                assert tab.columns.names[sb_idx + 2] == "CONTAMCORR_SURF_BRIGHT"
+                flux_idx = tab.colnames.index("FLUX")
+                sb_idx = tab.colnames.index("SURF_BRIGHT")
+                assert tab.colnames[flux_idx + 1] == "CONTAM"
+                assert tab.colnames[flux_idx + 2] == "CONTAMCORR_FLUX"
+                assert tab.colnames[sb_idx + 1] == "CONTAMSB"
+                assert tab.colnames[sb_idx + 2] == "CONTAMCORR_SURF_BRIGHT"
 
 
 def test_legacy_wfss_combinedspec(tmp_path):
@@ -149,14 +149,14 @@ def test_legacy_wfss_combinedspec(tmp_path):
             for spec in model.spec:
                 tab = spec.spec_table
                 for name in new_colnames:
-                    assert name in tab.columns.names
+                    assert name in tab.colnames
                     assert tab[name].shape == (N_SOURCES, N_WAVELENGTHS)
                     assert np.all(np.isnan(tab[name]))  # new columns are filled with NaNs
 
                 # check the indices are correct
-                flux_idx = tab.columns.names.index("FLUX")
-                sb_idx = tab.columns.names.index("SURF_BRIGHT")
-                assert tab.columns.names[flux_idx + 1] == "CONTAM"
-                assert tab.columns.names[sb_idx + 1] == "CONTAMSB"
-                assert tab.columns.names[flux_idx + 2] == "CONTAMCORR_FLUX"
-                assert tab.columns.names[sb_idx + 2] == "CONTAMCORR_SURF_BRIGHT"
+                flux_idx = tab.colnames.index("FLUX")
+                sb_idx = tab.colnames.index("SURF_BRIGHT")
+                assert tab.colnames[flux_idx + 1] == "CONTAM"
+                assert tab.colnames[sb_idx + 1] == "CONTAMSB"
+                assert tab.colnames[flux_idx + 2] == "CONTAMCORR_FLUX"
+                assert tab.colnames[sb_idx + 2] == "CONTAMCORR_SURF_BRIGHT"
