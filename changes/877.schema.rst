@@ -1,0 +1,1 @@
+Removed deprecated firstframe from core schema.
