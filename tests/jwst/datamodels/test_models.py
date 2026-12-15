@@ -724,6 +724,78 @@ def test_amioi_model_oifits_validate(oifits_ami_model):
     oifits_ami_model.validate()
 
 
+def _strict(model):
+    """Return a strict_validation copy of an AmiOIModel."""
+    return datamodels.AmiOIModel(model, strict_validation=True)
+
+
+def test_amioi_model_oifits_validate_strict(oifits_ami_model):
+    _strict(oifits_ami_model).validate()
+
+
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize(
+    ("attr", "message"),
+    [
+        ("array", "'array' is a required property"),
+        ("target", "'target' is a required property"),
+        ("wavelength", "'wavelength' is a required property"),
+        ("meta.oifits.instrument_mode", "'instrument_mode' is a required property"),
+    ],
+)
+def test_amioi_model_validate_missing(oifits_ami_model, strict, attr, message):
+    """Removing one required table or keyword gives exactly one failure."""
+    node = oifits_ami_model
+    *branches, leaf = attr.split(".")
+    for branch in branches:
+        node = getattr(node, branch)
+    delattr(node, leaf)
+
+    if strict:
+        with pytest.raises(ValidationError, match=message):
+            _strict(oifits_ami_model).validate()
+    else:
+        with pytest.warns(ValidationWarning, match=message) as record:
+            oifits_ami_model.validate()
+        assert len(record) == 1
+
+
+def test_amioi_validate_maps_oifits_keywords(oifits_ami_model):
+    """Validation fills in the OIFITS keywords derived from the JWST ones."""
+    derived = oifits_ami_model.meta.oifits.derived
+    assert derived.content is None
+
+    oifits_ami_model.validate()
+
+    assert derived.content == "OIFITS2"
+    assert derived.observer == "UNKNOWN"
+    assert derived.object == "AB DOR"
+    assert derived.t3.array_name == "g7s6"
+    assert derived.vis2.instrument_name == "NIRISS"
+    assert derived.q4.date_obs == "2022-06-05"
+    assert derived.wavelength.revn == 2
+    assert derived.array.frame == "SKY"
+    assert (derived.array.x, derived.array.y, derived.array.z) == (0.0, 0.0, 0.0)
+
+
+def test_amioi_validate_keeps_existing_array_values(oifits_ami_model):
+    array = oifits_ami_model.meta.oifits.derived.array
+    array.frame = "GEOCENTRIC"
+    array.x = 1.5
+    array.y = 2.5
+    array.z = 3.5
+    oifits_ami_model.validate()
+    assert array.frame == "GEOCENTRIC"
+    assert (array.x, array.y, array.z) == (1.5, 2.5, 3.5)
+
+
+def test_amioi_validate_object_falls_back_to_catalog_name(oifits_ami_model):
+    oifits_ami_model.meta.target.proposer_name = ""
+    oifits_ami_model.meta.target.catalog_name = "Catalog"
+    oifits_ami_model.validate()
+    assert oifits_ami_model.meta.oifits.derived.object == "Catalog"
+
+
 def test_amioi_model_oifits_update(oifits_ami_model):
     oifits_ami_model.update({})
 
