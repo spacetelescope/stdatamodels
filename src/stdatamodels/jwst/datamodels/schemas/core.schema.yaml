@@ -2525,12 +2525,6 @@ properties:
             enum: [SKIPPED, COMPLETE, FAILED]
             fits_keyword: S_EXTR2D
             blend_table: True
-          firstframe:
-            title: First Frame Correction
-            type: string
-            enum: [SKIPPED, COMPLETE, FAILED]
-            fits_keyword: S_FRSTFR
-            blend_table: True
           flat_field:
             title: Flat Field Correction
             type: string
