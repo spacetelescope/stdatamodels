@@ -1,0 +1,1 @@
+Add new WFSSForeModel encoding the fore-optics mask and throughput information

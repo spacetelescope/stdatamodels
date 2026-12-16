@@ -1,0 +1,70 @@
+%YAML 1.1
+---
+$schema: "http://stsci.edu/schemas/asdf/asdf-schema-1.1.0"
+id: "http://stsci.edu/schemas/jwst_datamodel/wfssfore.schema"
+allOf:
+- $ref: referencefile.schema
+- type: object
+  properties:
+    meta:
+      type: object
+      properties:
+        xstart:
+          title: Starting x-coordinate of dispersed frame
+          type: integer
+          fits_keyword: NOMXSTRT
+          fits_hdu: MASK
+        ystart:
+          title: Starting y-coordinate of dispersed frame
+          type: integer
+          fits_keyword: NOMYSTRT
+          fits_hdu: MASK
+        xend:
+          title: Ending x-coordinate of dispersed frame
+          type: integer
+          fits_keyword: NOMXEND
+          fits_hdu: MASK
+        yend:
+          title: Ending y-coordinate of dispersed frame
+          type: integer
+          fits_keyword: NOMYEND
+          fits_hdu: MASK
+        xsize:
+          title: Size of dispersed frame in x-direction
+          type: integer
+          fits_keyword: NOMXDIM
+          fits_hdu: MASK
+        ysize:
+          title: Size of dispersed frame in y-direction
+          type: integer
+          fits_keyword: NOMYDIM
+          fits_hdu: MASK
+      required: [xstart, ystart]
+    mask:
+      title: The POM+optics throughput mask, 0 where bad
+      fits_hdu: MASK
+      default: 0
+      ndim: 2
+      datatype: float32
+    throughputs:
+      type: array
+      title: An array of throughputs
+      description: Throughput data for special regions of mask
+      items:
+        allOf:
+        - type: object
+          properties:
+            maskindx:
+              title: Region identifier for the special mask area
+              fits_keyword: MASKINDX
+              fits_hdu: THROUGHPUT
+              type: integer
+            throughput:
+              title: Throughput data for special region of mask
+              fits_hdu: THROUGHPUT
+              datatype:
+              - name: WAVELENGTH  
+                datatype: float64
+              - name: TRANSMISSION
+                datatype: float64
+          required: [maskindx, throughput]
