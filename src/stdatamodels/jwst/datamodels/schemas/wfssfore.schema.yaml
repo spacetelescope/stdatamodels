@@ -39,6 +39,7 @@ allOf:
           type: integer
           fits_keyword: NOMYDIM
           fits_hdu: MASK
+      required: [xstart, ystart]
     mask:
       title: The POM+optics throughput mask, 0 where bad
       fits_hdu: MASK
@@ -66,3 +67,4 @@ allOf:
                 datatype: float64
               - name: TRANSMISSION
                 datatype: float64
+          required: [maskindx, throughput]
