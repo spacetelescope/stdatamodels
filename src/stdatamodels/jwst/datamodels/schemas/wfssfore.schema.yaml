@@ -40,11 +40,11 @@ allOf:
           fits_keyword: NOMYDIM
           fits_hdu: MASK
     mask:
-      title: The POM+optics mask, 1 where good
+      title: The POM+optics throughput mask, 0 where bad
       fits_hdu: MASK
       default: 0
       ndim: 2
-      datatype: int32
+      datatype: float32
     throughputs:
       type: array
       title: An array of throughputs
