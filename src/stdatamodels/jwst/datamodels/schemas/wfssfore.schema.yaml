@@ -53,9 +53,9 @@ allOf:
         allOf:
         - type: object
           properties:
-            pomindx:
+            maskindx:
               title: Region identifier for the special mask area
-              fits_keyword: POMINDX
+              fits_keyword: MASKINDX
               fits_hdu: THROUGHPUT
               type: integer
             throughput:
