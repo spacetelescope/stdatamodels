@@ -1,4 +1,4 @@
-"""Tests for the validate() overrides of reference models."""
+"""Tests for the validate() overrides of AmiOIModel and several reference models."""
 
 import re
 
@@ -9,6 +9,8 @@ from astropy.table import Table
 
 import stdatamodels.jwst.datamodels as dm
 from stdatamodels.exceptions import ValidationWarning
+
+from .test_models import oifits_ami_model  # noqa: F401  (pytest fixture)
 
 
 def _fill_reference_meta(model, instrument="MIRI"):
@@ -22,16 +24,14 @@ def _fill_reference_meta(model, instrument="MIRI"):
     return model
 
 
-def _check_failure(model, strict, error=AssertionError, match=None, strict_match=None):
+def _check_failure(model, strict, error=AssertionError, match=None):
     """
     Check that a failing model warns in default mode and raises in strict mode.
 
-    ``match`` is searched for in the warning text and ``strict_match`` (defaulting
-    to ``match``) in the exception text. Pass ``strict_match=None`` explicitly
-    only where the message is empty.
+    ``match``, if given, is searched for in the warning or exception text.
     """
     if strict:
-        with pytest.raises(error, match=strict_match or match):
+        with pytest.raises(error, match=match):
             model.validate()
     else:
         with pytest.warns(ValidationWarning, match=match) as record:
@@ -218,3 +218,78 @@ def test_missing_reference_meta(strict, make_model):
         with pytest.warns(ValidationWarning) as record:
             model.validate()
         assert any("missing values" in str(w.message) for w in record)
+
+
+# AmiOIModel
+
+
+def _strict(model):
+    """Return a strict_validation copy of an AmiOIModel."""
+    return dm.AmiOIModel(model, strict_validation=True)
+
+
+def test_amioi_validate_strict(oifits_ami_model):  # noqa: F811
+    _strict(oifits_ami_model).validate()
+
+
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize(
+    ("attr", "message"),
+    [
+        ("array", "'array' is a required property"),
+        ("target", "'target' is a required property"),
+        ("wavelength", "'wavelength' is a required property"),
+        ("meta.oifits.instrument_mode", "'instrument_mode' is a required property"),
+    ],
+)
+def test_amioi_validate_missing(oifits_ami_model, strict, attr, message):  # noqa: F811
+    """Removing one required table or keyword gives exactly one failure."""
+    node = oifits_ami_model
+    *branches, leaf = attr.split(".")
+    for branch in branches:
+        node = getattr(node, branch)
+    delattr(node, leaf)
+
+    if strict:
+        with pytest.raises(ValidationError, match=message):
+            _strict(oifits_ami_model).validate()
+    else:
+        with pytest.warns(ValidationWarning, match=message) as record:
+            oifits_ami_model.validate()
+        assert len(record) == 1
+
+
+def test_amioi_validate_maps_oifits_keywords(oifits_ami_model):  # noqa: F811
+    """Validation fills in the OIFITS keywords derived from the JWST ones."""
+    derived = oifits_ami_model.meta.oifits.derived
+    assert derived.content is None
+
+    oifits_ami_model.validate()
+
+    assert derived.content == "OIFITS2"
+    assert derived.observer == "UNKNOWN"
+    assert derived.object == "AB DOR"
+    assert derived.t3.array_name == "g7s6"
+    assert derived.vis2.instrument_name == "NIRISS"
+    assert derived.q4.date_obs == "2022-06-05"
+    assert derived.wavelength.revn == 2
+    assert derived.array.frame == "SKY"
+    assert (derived.array.x, derived.array.y, derived.array.z) == (0.0, 0.0, 0.0)
+
+
+def test_amioi_validate_keeps_existing_array_values(oifits_ami_model):  # noqa: F811
+    array = oifits_ami_model.meta.oifits.derived.array
+    array.frame = "GEOCENTRIC"
+    array.x = 1.5
+    array.y = 2.5
+    array.z = 3.5
+    oifits_ami_model.validate()
+    assert array.frame == "GEOCENTRIC"
+    assert (array.x, array.y, array.z) == (1.5, 2.5, 3.5)
+
+
+def test_amioi_validate_object_falls_back_to_catalog_name(oifits_ami_model):  # noqa: F811
+    oifits_ami_model.meta.target.proposer_name = ""
+    oifits_ami_model.meta.target.catalog_name = "Catalog"
+    oifits_ami_model.validate()
+    assert oifits_ami_model.meta.oifits.derived.object == "Catalog"
