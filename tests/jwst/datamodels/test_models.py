@@ -271,6 +271,24 @@ def test_update_from_dict(tmp_path, cal_logs):
         }
 
 
+def test_update_list_metadata(datamodel_for_update):
+    """
+    Test that list type metadata is copied if schema allows.
+
+    Keywords from the core schema tested have ``allow_update: True``:
+    ``meta.background.nod_x_offsets`` and ``meta.background.nod_y_offsets``.
+    """
+    with datamodels.open(datamodel_for_update) as im1, ImageModel((5, 5)) as im2:
+        im1.meta.background.nod_x_offsets = [1, 2, 3]
+        im1.meta.background.nod_y_offsets = [4, 5, 6]
+        im2.update(im1)
+
+        assert im2.meta.telescope == "JWST"
+        assert im2.meta.wcsinfo.crval1 == 5
+        assert im2.meta.background.nod_x_offsets == [1, 2, 3]
+        assert im2.meta.background.nod_y_offsets == [4, 5, 6]
+
+
 def test_update_no_warning_before_array_set():
     """
     Test that update() does not warn about unset arrays.
