@@ -934,6 +934,7 @@ class DataModel(properties.ObjectNode):
                     and hdu_keywords is not None
                     and path in hdu_keywords
                 ):
+                    raise RuntimeError(f"found list metadata path to update: {path}")
                     try:
                         self[".".join(str(p) for p in path)] = copy.deepcopy(node)
                     except (KeyError, AttributeError):
