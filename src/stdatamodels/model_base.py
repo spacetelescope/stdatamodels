@@ -908,7 +908,7 @@ class DataModel(properties.ObjectNode):
             hdu_keywords = set()
 
             def hdu_keywords_from_schema(subschema, path, combiner, ctx, recurse):
-                if "fits_keyword" in subschema:
+                if "fits_keyword" in subschema or "allow_update" in subschema:
                     if subschema.get("fits_hdu", "PRIMARY") in hdu_names:
                         hdu_keywords.add(tuple(path))
 
@@ -929,8 +929,18 @@ class DataModel(properties.ObjectNode):
                         continue
                     assign_leaves(val, path + (key,))
             elif isinstance(node, list):
-                for i, val in enumerate(node):
-                    assign_leaves(val, path + (i,))
+                if (
+                    path not in _PROTECTED_PATHS
+                    and hdu_keywords is not None
+                    and path in hdu_keywords
+                ):
+                    try:
+                        self[".".join(str(p) for p in path)] = copy.deepcopy(node)
+                    except (KeyError, AttributeError):
+                        pass
+                else:
+                    for i, val in enumerate(node):
+                        assign_leaves(val, path + (i,))
             elif not isinstance(node, np.ndarray):
                 if path not in _PROTECTED_PATHS:
                     if hdu_keywords is None or path in hdu_keywords:

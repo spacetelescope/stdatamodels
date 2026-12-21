@@ -988,6 +988,7 @@ properties:
           read_times:
             title: List of explicit read times for each group
             type: array
+            allow_update: True
             items:
               type: array
               items:
@@ -2926,6 +2927,18 @@ properties:
             type: number
             fits_keyword: BKGD_SCL
             blend_table: True
+          nod_x_offsets:
+            title: List of dither x offsets for subtracted nods
+            type: array
+            allow_update: True
+            items:
+              type: number
+          nod_y_offsets:
+            title: List of dither y offsets for subtracted nods
+            type: array
+            allow_update: True
+            items:
+              type: number
       wcs:
         title: WCS object
         tag: tag:stsci.edu:gwcs/wcs-*

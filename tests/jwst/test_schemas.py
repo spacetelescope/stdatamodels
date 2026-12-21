@@ -52,6 +52,7 @@ def valid_keywords(known_validators):
         "fits_hdu",
         "definitions",
         "allow_extra_columns",
+        "allow_update",
     }
 
 
