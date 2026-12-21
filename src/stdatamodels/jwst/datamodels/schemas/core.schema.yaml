@@ -988,7 +988,7 @@ properties:
           read_times:
             title: List of explicit read times for each group
             type: array
-            allow_update: True
+            #allow_update: True
             items:
               type: array
               items:
@@ -2930,13 +2930,13 @@ properties:
           nod_x_offsets:
             title: List of dither x offsets for subtracted nods
             type: array
-            allow_update: True
+            #allow_update: True
             items:
               type: number
           nod_y_offsets:
             title: List of dither y offsets for subtracted nods
             type: array
-            allow_update: True
+            #allow_update: True
             items:
               type: number
       wcs:
