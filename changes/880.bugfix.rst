@@ -1,0 +1,1 @@
+Run custom subclass ``validate()`` methods before building FITS HDUs in ``DataModel.to_fits()`` without duplicating whole-model schema validation.
