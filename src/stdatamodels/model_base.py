@@ -486,7 +486,8 @@ class DataModel(properties.ObjectNode):
 
     def validate(self):
         """Validate the model instance against its schema."""
-        validate.value_change(str(self), self._instance, self._schema, self)
+        if not getattr(self, "_skip_schema_validation", False):
+            validate.value_change(str(self), self._instance, self._schema, self)
 
     @functools.wraps(asdf.AsdfFile.add_history_entry)
     def add_history_entry(self, *args, **kwargs):  # noqa: D102
@@ -659,6 +660,14 @@ class DataModel(properties.ObjectNode):
             Additional keyword arguments passed to `astropy.io.fits.writeto`.
         """
         self.on_save(init)
+        # Run custom subclass validate() hooks before building HDUs so any
+        # metadata updates are written out, without duplicating schema
+        # validation performed by fits_support.to_fits().
+        self._skip_schema_validation = True
+        try:
+            self.validate()
+        finally:
+            self._skip_schema_validation = False
 
         hdulist = fits_support.to_fits(self._instance, self._schema)
         with warnings.catch_warnings():
