@@ -206,7 +206,8 @@ def test_tdim_not_duplicated_on_save(tmp_path, mir_lrs_phot_model):
     This caused them to get duplicated in the FITS file every time the model was saved.
     """
     path = tmp_path / "test_photom.fits"
-    mir_lrs_phot_model.save(path)
+    with pytest.warns(ValidationWarning, match="Model.meta is missing values"):
+        mir_lrs_phot_model.save(path)
 
     with fits.open(path) as fitsmodel:
         # verify at least one TDIM header keyword is present in the fits file

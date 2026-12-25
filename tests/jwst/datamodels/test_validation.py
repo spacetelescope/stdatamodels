@@ -7,8 +7,9 @@ from asdf.exceptions import ValidationError
 from astropy import time
 from gwcs.examples import gwcs_2d_shift_scale
 
+from stdatamodels import validate
 from stdatamodels.exceptions import ValidationWarning
-from stdatamodels.jwst.datamodels import JwstDataModel
+from stdatamodels.jwst.datamodels import JwstDataModel, ReferenceFileModel
 
 
 def test_strict_validation_enum():
@@ -86,3 +87,51 @@ def test_wcs_validation_on_save(tmp_path, ext, value, error, strict):
         dm.meta.instance["wcs"] = value
         with ctx:
             dm.save(fn)
+
+
+@pytest.mark.parametrize("ext", ["asdf", "fits"])
+@pytest.mark.parametrize("strict", [False, True])
+def test_custom_validate_runs_on_save(tmp_path, ext, strict):
+    fn = tmp_path / f"ref.{ext}"
+    model = ReferenceFileModel(strict_validation=strict)
+    if strict:
+        with pytest.raises(ValueError, match="Model.meta is missing values"):
+            model.save(fn)
+    else:
+        with pytest.warns(ValidationWarning, match="Model.meta is missing values"):
+            model.save(fn)
+
+
+def test_custom_validate_mutations_persisted_to_fits(tmp_path):
+    class MutatingModel(JwstDataModel):
+        def validate(self):
+            self.meta.origin = "CUSTOM_VALIDATE"
+            super().validate()
+
+    fn = tmp_path / "mutated.fits"
+    model = MutatingModel()
+    model.save(fn)
+
+    with JwstDataModel(fn) as reopened:
+        assert reopened.meta.origin == "CUSTOM_VALIDATE"
+
+
+def test_to_fits_does_not_duplicate_schema_validation(tmp_path, monkeypatch):
+    calls = []
+    orig_value_change = validate.value_change
+
+    def spy(*args, **kwargs):
+        calls.append(args)
+        return orig_value_change(*args, **kwargs)
+
+    monkeypatch.setattr(validate, "value_change", spy)
+
+    fn = tmp_path / "single_validate.fits"
+    model = ReferenceFileModel()
+    with pytest.warns(ValidationWarning, match="Model.meta is missing values"):
+        model.save(fn)
+
+    # Whole-model schema validation is skipped in DataModel.validate() during
+    # to_fits(); only attribute-level validation from on_save() should run.
+    assert not any(c[0] == str(model) for c in calls)
+    assert not model._skip_schema_validation

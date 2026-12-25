@@ -4,6 +4,7 @@ from asdf import schema as mschema
 from astropy.io import fits
 from numpy.testing import assert_array_equal
 
+from stdatamodels.exceptions import ValidationWarning
 from stdatamodels.jwst import datamodels
 from stdatamodels.jwst.datamodels import FlatModel, ImageModel, JwstDataModel, RampModel, SpecModel
 
@@ -116,7 +117,8 @@ def test_flatmodel_dqdef_roundtrip(tmp_path):
     flatmodel = FlatModel(data=flatdata, dq_def=flatflags)
 
     fn = tmp_path / "test_flat.fits"
-    flatmodel.save(fn)
+    with pytest.warns(ValidationWarning, match="Model.meta is missing values"):
+        flatmodel.save(fn)
 
     with datamodels.open(fn) as flatmodel2:
         assert np.allclose(flatmodel2.data, flatdata)
