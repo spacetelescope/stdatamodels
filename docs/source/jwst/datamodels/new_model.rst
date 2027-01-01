@@ -28,11 +28,11 @@ custom model is as below::
   |   |--- tests
   |       |--- __init__.py
   |       |--- test_badpix.py
-  |--- setup.py
+  |--- pyproject.toml
 
 The main pieces are the new schema in ``badpix.schema.yaml``,
 the custom model class in ``badpix.py``, a
-``setup.py`` file to install the package, and some unit tests and
+``pyproject.toml`` file to install the package, and some unit tests and
 associated data.  Normally, you would also have some code that *uses*
 the custom model included in the package, but that isn't included in
 this minimal example.
@@ -389,28 +389,35 @@ Note that here, like in the constructor, it is important to "chain up"
 to the base class so that any things that the base class wants to do
 right before saving also happen.
 
-The setup.py script
+Packaging the model
 -------------------
 
-Writing a ``setup.py`` script is beyond the scope of this
-tutorial but it's worth noting one thing.  Since the schema files are
-not Python files, they are not automatically picked up by ``setuptools``,
-and must be included in the ``package_data`` option.  A complete, yet
-minimal, ``setup.py`` is presented below:
+Place ``pyproject.toml`` next to the ``lib`` directory. The
+``package-dir`` mapping tells setuptools to install ``lib`` as the
+``badpix`` package. Include the schema as package data so that it
+is available alongside the Python code after installation.
 
-.. code-block:: python
+.. code-block:: toml
 
-  #!/usr/bin/env python
+  [build-system]
+  requires = ["setuptools>=61"]
+  build-backend = "setuptools.build_meta"
 
-  from setuptools import setup
+  [project]
+  name = "badpix"
+  version = "0.1.0"
+  description = "Custom model example for jwst.datamodels"
+  dependencies = ["stdatamodels"]
 
-  setup(
-      name='badpix',
-      description='Custom model example for jwst.datamodels',
-      packages=['badpix', 'badpix.tests'],
-      package_dir={'badpix': 'lib'},
-      package_data={'badpix': ['schemas/*.schema.yaml'],}
-      )
+  [tool.setuptools]
+  packages = ["badpix", "badpix.schemas", "badpix.tests"]
+  package-dir = {badpix = "lib"}
+
+  [tool.setuptools.package-data]
+  badpix = ["schemas/*.schema.yaml"]
+
+Run ``python -m pip install .`` from the directory containing
+``pyproject.toml``. The installed module is ``badpix.badpix``.
 
 Using the new model
 -------------------
@@ -418,7 +425,7 @@ Using the new model
 The new model can now be used.  For example, to get the locations of
 all of the "hot" pixels::
 
-   from lib.badpix import BadpixModel
+   from badpix.badpix import BadpixModel
 
    with BadpixModel("bad_pixel_mask.fits") as dm:
        hot_pixels = dm.get_mask_for_field('HOT')
